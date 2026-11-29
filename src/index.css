@@ -445,6 +445,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .rr-load-more { width: 100%; min-height: 44px; margin-top: 12px; border: 1px solid var(--border-color); border-radius: 14px; color: var(--text-secondary); background: var(--surface); font-weight: 700; cursor: pointer; }
 .rr-load-more:hover { color: var(--text-primary); background: var(--surface-hover); }
 .rr-admin-main :where(.card, a, article, button, section, .grid) { min-width: 0; max-width: 100%; }
+.rr-admin-main .grid > * { min-width: 0; max-width: 100%; }
 .rr-admin-main .card { overflow-wrap: anywhere; }
 .rr-admin-main a > .card { width: 100%; }
 
@@ -562,6 +563,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .rr-header-dot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border: 1px solid var(--app-bg); border-radius: 50%; background: #ff655d; }
   .rr-role-pill { padding: 7px 9px; border: 1px solid var(--border-color); border-radius: 10px; color: var(--text-muted); background: var(--surface); font-size: 8px; font-weight: 850; letter-spacing: .09em; }
   .rr-admin-main { width: 100%; max-width: 100%; min-width: 0; margin: 0; padding: 16px 14px calc(108px + env(safe-area-inset-bottom)); overflow-x: clip; }
+  .rr-assistant-panel { bottom: calc(90px + env(safe-area-inset-bottom)); }
+  .rr-assistant-launcher { right: 16px; bottom: calc(90px + env(safe-area-inset-bottom)); }
   .rr-dashboard { gap: 15px; }
   .rr-dashboard-hero { align-items: flex-start; padding: 18px 16px; border-radius: 20px; }
   .rr-dashboard-copy h1 { margin-top: 8px; font-size: clamp(24px, 7vw, 31px); }
