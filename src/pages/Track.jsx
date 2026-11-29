@@ -4,6 +4,8 @@ import { api } from '../lib/api.js';
 import { trackIncident } from '../lib/socket.js';
 import { STATUS_LABEL } from '../lib/constants.js';
 import { ErrorBox, SeverityBadge, Spinner, Timeline, toast } from '../components/ui.jsx';
+import { SinglePin } from '../components/MapView.jsx';
+import { timeAgo } from '../lib/hooks.js';
 
 const STEPS = ['REPORTED', 'VERIFIED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED'];
 const rank = s => ({ REPORTED: 0, VERIFIED: 1, ASSIGNED: 2, ACCEPTED: 2, EN_ROUTE: 3, ON_SITE: 4, RESOLVED: 5 })[s] ?? 0;
@@ -34,6 +36,11 @@ export default function Track() {
               <div className="mt-1 text-[10px] text-slate-400">{STATUS_LABEL[s]}</div></div>))}</div>}
           <p className="mt-3 text-xs text-green-400">● Live — this page updates automatically</p>
         </div>
+        {inc.responderLocation && <div className="card mt-3">
+          <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-bold">Responder on the way</h3><span className="text-xs text-emerald-400">Updated {timeAgo(inc.responderLocation.updatedAt)}</span></div>
+          <SinglePin lat={inc.responderLocation.lat} lng={inc.responderLocation.lng} />
+          <p className="mt-2 text-xs text-slate-400">Your assigned response team is sharing its live location while travelling to you.</p>
+        </div>}
         <div className="card mt-3"><h3 className="mb-3 font-bold">Timeline</h3><Timeline events={inc.events.map(e => ({ ...e, id: e.at + e.status }))} showNotes={false} /></div>
         {inc.status === 'RESOLVED' && !inc.rating && (
           <div className="card mt-3"><h3 className="font-bold">How was the response?</h3>

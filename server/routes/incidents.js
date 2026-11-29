@@ -246,6 +246,9 @@ router.post('/incidents/:id/status', requireRole('RESPONDER', 'ADMIN'), async (r
   if (FLOW.indexOf(status) !== FLOW.indexOf(inc.status) + 1 || FLOW.indexOf(inc.status) < FLOW.indexOf('ASSIGNED'))
     throw new HttpError(400, `Cannot move from ${inc.status} to ${status}`);
   await moveTo(inc, status, req.user, note || null);
+  if (inc.teamId && status !== 'EN_ROUTE') {
+    await q('update teams set last_lat=null,last_lng=null,last_seen_at=null where id=$1', [inc.teamId]);
+  }
   if (status === 'RESOLVED') await q("update teams set status='AVAILABLE' where id=$1", [inc.teamId]);
   await audit(req.user, `Status → ${status}`, { incidentId: inc.id, detail: note || null, ip: req.ip });
   await notify('ops', LABEL[status], `${inc.id} — ${inc.type}, ${inc.address}`, status === 'RESOLVED' ? 'success' : 'info', inc.id);

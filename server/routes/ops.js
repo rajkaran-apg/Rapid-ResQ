@@ -6,7 +6,7 @@ import { q, isMemoryDatabase } from '../db.js';
 import { HttpError, parse, uid } from '../http.js';
 import { authenticate, requireRole, hashPassword } from '../auth.js';
 import { audit } from '../audit.js';
-import { broadcastTeams } from '../services/incidents.js';
+import { broadcast, broadcastTeams } from '../services/incidents.js';
 import { sendInvite } from './auth.js';
 import { disconnectUser } from '../sessions.js';
 
@@ -28,12 +28,39 @@ router.patch('/admin/settings', requireRole('ADMIN', 'DISPATCHER'), async (req, 
 });
 
 // ---------- teams ----------
-router.get('/teams', async (_req, res) => {
-  const teams = await q('select id,name,base,status,unit_type,base_lat,base_lng from teams order by name');
+router.get('/teams', async (req, res) => {
+  const teams = await q('select id,name,base,status,unit_type,base_lat,base_lng,last_lat,last_lng,last_seen_at from teams order by name');
   const active = await q("select team_id, count(*) as n from incidents where team_id is not null and status not in ('RESOLVED','REJECTED') group by team_id");
   const members = await q("select team_id, count(*) as n from users where role='RESPONDER' and active=true and team_id is not null group by team_id");
   const by = (rows, id) => Number(rows.find(r => r.teamId === id)?.n || 0);
-  res.json(teams.map(t => ({ ...t, activeIncidents: by(active, t.id), members: by(members, t.id) })));
+  res.json(teams.map(t => {
+    const maySeeLocation = ['ADMIN', 'DISPATCHER'].includes(req.user.role)
+      || (req.user.role === 'RESPONDER' && req.user.teamId === t.id);
+    const { lastLat, lastLng, lastSeenAt, ...profile } = t;
+    return { ...profile, ...(maySeeLocation ? { lastLat, lastLng, lastSeenAt } : {}), activeIncidents: by(active, t.id), members: by(members, t.id) };
+  }));
+});
+
+// Responders can share GPS only while their assigned incident is actively en route.
+router.patch('/teams/location', requireRole('RESPONDER'), async (req, res) => {
+  const { lat, lng } = parse(z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }), req.body);
+  if (!req.user.teamId) throw new HttpError(403, 'You are not assigned to a response team');
+  const [incident] = await q("select id from incidents where team_id=$1 and status='EN_ROUTE' order by en_route_at desc limit 1", [req.user.teamId]);
+  if (!incident) throw new HttpError(409, 'Live location is shared only while your team is en route');
+  const saved = await q("update teams set last_lat=$2,last_lng=$3,last_seen_at=now() where id=$1 and status='BUSY' returning id", [req.user.teamId, lat, lng]);
+  if (!saved.length) throw new HttpError(409, 'Your team is not marked as responding to an active incident');
+  await broadcast(incident.id);
+  await broadcastTeams();
+  res.json({ ok: true });
+});
+
+router.delete('/teams/location', requireRole('RESPONDER'), async (req, res) => {
+  if (!req.user.teamId) throw new HttpError(403, 'You are not assigned to a response team');
+  await q('update teams set last_lat=null,last_lng=null,last_seen_at=null where id=$1', [req.user.teamId]);
+  const active = await q("select id from incidents where team_id=$1 and status='EN_ROUTE'", [req.user.teamId]);
+  for (const incident of active) await broadcast(incident.id);
+  await broadcastTeams();
+  res.json({ ok: true });
 });
 
 router.post('/admin/teams', requireRole('ADMIN'), async (req, res) => {

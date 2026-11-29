@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, Link } from 'react-router-dom';
 import {
   LayoutDashboard, Truck, Map as MapIcon, BarChart3, ScrollText, Users,
@@ -8,6 +8,10 @@ import { useAuth } from '../lib/auth.jsx';
 import { useLive } from '../lib/socket.js';
 import { toast } from './ui.jsx';
 import { useTheme } from '../lib/theme.jsx';
+import { useFetch } from '../lib/hooks.js';
+import { api } from '../lib/api.js';
+import { Geolocation } from '@capacitor/geolocation';
+import { MapPin, MapPinned } from 'lucide-react';
 
 const ITEMS = {
   dashboard: { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -94,11 +98,70 @@ export default function Layout() {
             <span className="rr-role-pill">{user.role}</span>
           </div>
         </header>
+        <ResponderLocationSharing role={user.role} />
         <main className="rr-admin-main"><Outlet /></main>
       </div>
       <MobileBar main={main} more={more} link={link} logout={logout} user={user} theme={theme} toggleTheme={toggleTheme} />
     </div>
   );
+}
+
+function ResponderLocationSharing({ role }) {
+  const assignments = useFetch(() => role === 'RESPONDER'
+    ? api('/incidents?status=active&limit=100') : Promise.resolve({ items: [] }), [role]);
+  const active = (assignments.data?.items || []).find(i => i.status === 'EN_ROUTE');
+  const [sharingFor, setSharingFor] = useState('');
+  const [locationError, setLocationError] = useState('');
+  const lastSent = useRef(null);
+  const sharing = !!active && sharingFor === active.id;
+
+  useEffect(() => {
+    if (!sharing || !active) return undefined;
+    let live = true, watchId;
+    const start = async () => {
+      try {
+        watchId = await Geolocation.watchPosition({ enableHighAccuracy: true, timeout: 30000, maximumAge: 5000 }, async (position, error) => {
+          if (!live) return;
+          if (error) { setLocationError('Location unavailable. Check phone GPS and app permission.'); return; }
+          if (!position) return;
+          const point = { lat: position.coords.latitude, lng: position.coords.longitude, at: Date.now() };
+          const old = lastSent.current;
+          const distance = old ? Math.hypot((point.lat - old.lat) * 111320, (point.lng - old.lng) * 111320 * Math.cos(point.lat * Math.PI / 180)) : Infinity;
+          if (old && Date.now() - old.at < 10000 && distance < 20) return;
+          lastSent.current = point;
+          try { await api('/teams/location', { method: 'PATCH', body: { lat: point.lat, lng: point.lng } }); setLocationError(''); }
+          catch (sendError) { if (live && sendError.status !== 409) setLocationError(sendError.message); }
+        });
+      } catch (error) {
+        if (live) setLocationError(error.message || 'Allow location access to share your route.');
+      }
+    };
+    start();
+    return () => {
+      live = false;
+      if (watchId) Geolocation.clearWatch({ id: watchId }).catch(() => {});
+      lastSent.current = null;
+    };
+  }, [sharing, active?.id]);
+
+  if (role !== 'RESPONDER' || !active) return null;
+  const toggleSharing = async () => {
+    if (sharing) {
+      setSharingFor('');
+      try { await api('/teams/location', { method: 'DELETE' }); } catch (error) { setLocationError(error.message); }
+      return;
+    }
+    setLocationError('');
+    setSharingFor(active.id);
+  };
+
+  return <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-400/20 bg-blue-500/5 px-3 py-2 text-xs sm:mx-6 lg:mx-8">
+    <span className="flex items-center gap-2 text-slate-300"><MapPin size={15} className={sharing ? 'text-emerald-400' : 'text-blue-300'} />
+      {locationError || (sharing ? 'Live route sharing is on for this response' : `En route · ${active.id}`)}</span>
+    <button type="button" onClick={toggleSharing} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 font-semibold text-blue-200 hover:bg-blue-400/10" aria-pressed={sharing}>
+      {sharing ? <MapPin size={15} /> : <MapPinned size={15} />}{sharing ? 'Stop sharing' : 'Share live location'}
+    </button>
+  </div>;
 }
 
 function MobileBar({ main, more, link, logout, user, theme, toggleTheme }) {

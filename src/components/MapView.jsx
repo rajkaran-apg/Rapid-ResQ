@@ -118,7 +118,7 @@ export function MapPicker({ lat, lng, onPick }) {
   );
 }
 
-export function IncidentMap({ incidents, height = 420 }) {
+export function IncidentMap({ incidents, teams = [], height = 420 }) {
   const mapRef = useRef(null);
   const containerRef = useRef(null);
   const markersRef = useRef([]);
@@ -193,17 +193,34 @@ export function IncidentMap({ incidents, height = 420 }) {
       markersRef.current.push(marker);
     });
 
-    if (points.length) {
-      if (points.length === 1) {
+    teams.filter(team => team.lastLat != null && team.lastLng != null && team.lastSeenAt
+      && Date.now() - new Date(team.lastSeenAt).getTime() < 5 * 60 * 1000).forEach(team => {
+      const el = document.createElement('div');
+      el.setAttribute('aria-label', `${team.name} live location`);
+      el.style.cssText = 'width:24px;height:24px;border:3px solid white;border-radius:50%;background:#2563eb;box-shadow:0 0 0 6px #3b82f655,0 2px 12px #0007;cursor:pointer';
+      const popup = new maplibregl.Popup({ offset: 18, closeButton: true })
+        .setText(`${team.name} · live location updated ${Math.max(0, Math.floor((Date.now() - new Date(team.lastSeenAt).getTime()) / 60000))} min ago`);
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([team.lastLng, team.lastLat])
+        .setPopup(popup)
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
+
+    const liveTeams = teams.filter(team => team.lastLat != null && team.lastLng != null && team.lastSeenAt
+      && Date.now() - new Date(team.lastSeenAt).getTime() < 5 * 60 * 1000);
+    const visiblePoints = [...points, ...liveTeams.map(team => ({ lat: team.lastLat, lng: team.lastLng }))];
+    if (visiblePoints.length) {
+      if (visiblePoints.length === 1) {
         map.flyTo({
-          center: [points[0].lng, points[0].lat],
+          center: [visiblePoints[0].lng, visiblePoints[0].lat],
           zoom: 15,
           duration: 700,
         });
       } else {
         const bounds = new maplibregl.LngLatBounds();
 
-        points.forEach((p) => bounds.extend([p.lng, p.lat]));
+        visiblePoints.forEach((p) => bounds.extend([p.lng, p.lat]));
 
         map.fitBounds(bounds, {
           padding: 50,
@@ -212,7 +229,7 @@ export function IncidentMap({ incidents, height = 420 }) {
         });
       }
     }
-  }, [incidents]);
+  }, [incidents, teams]);
 
   return (
     <div

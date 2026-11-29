@@ -76,6 +76,6 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
 - Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
 - Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
-- Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. Live responder GPS tracking is a separate future phase.
-- Push notifications aur live GPS team tracking slide ke "Future Enhancements" me hain; abhi in-app live alerts + email hain.
+- Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. A responder can opt in to share GPS while an incident is en route; citizens see the fresh location on the tracking page and staff see it on the live map. Sharing stops when the responder arrives or ends the incident.
+- Push notifications remain a future enhancement; current alerts use in-app live updates and email.
 - Render free plan sleep karta hai; Gmail SMTP daily limit hai.

@@ -254,6 +254,29 @@ test('full lifecycle: verify → assign → accept → en route → on site → 
   assert.equal(ev.body.events.filter(e => e.status).length, 7);
 });
 
+test('responder live location is consented, en-route only, and hidden from other staff roles', async () => {
+  const report = await request(app).post('/api/incidents').send({ type: 'Accident', description: 'Live responder tracking integration test', address: 'Palasia, Indore', lat: 22.72, lng: 75.88, reporterName: 'Tracking test', reporterPhone: '9876543220' });
+  assert.equal(report.status, 201);
+  const id = report.body.id;
+  assert.equal((await request(app).post(`/api/incidents/${id}/verify`).set(as(tokens.disp)).send({ severity: 'High' })).status, 200);
+  assert.equal((await request(app).post(`/api/incidents/${id}/assign`).set(as(tokens.disp)).send({ teamId: team1 })).status, 200);
+  assert.equal((await request(app).patch('/api/teams/location').set(as(tokens.r1)).send({ lat: 22.73, lng: 75.89 })).status, 409);
+  assert.equal((await request(app).post(`/api/incidents/${id}/status`).set(as(tokens.r1)).send({ status: 'ACCEPTED' })).status, 200);
+  assert.equal((await request(app).post(`/api/incidents/${id}/status`).set(as(tokens.r1)).send({ status: 'EN_ROUTE' })).status, 200);
+  assert.equal((await request(app).patch('/api/teams/location').set(as(tokens.admin)).send({ lat: 22.73, lng: 75.89 })).status, 403);
+  assert.equal((await request(app).patch('/api/teams/location').set(as(tokens.r1)).send({ lat: 22.73, lng: 75.89 })).status, 200);
+  const publicStatus = (await request(app).get(`/api/track/${id}`)).body;
+  assert.deepEqual(publicStatus.responderLocation && { lat: publicStatus.responderLocation.lat, lng: publicStatus.responderLocation.lng }, { lat: 22.73, lng: 75.89 });
+  const viewerTeams = (await request(app).get('/api/teams').set(as(tokens.view))).body;
+  assert.equal(viewerTeams.find(team => team.id === team1).lastLat, undefined);
+  const adminTeams = (await request(app).get('/api/teams').set(as(tokens.admin))).body;
+  assert.equal(adminTeams.find(team => team.id === team1).lastLat, 22.73);
+  assert.equal((await request(app).post(`/api/incidents/${id}/status`).set(as(tokens.r1)).send({ status: 'ON_SITE' })).status, 200);
+  assert.equal((await request(app).get(`/api/track/${id}`)).body.responderLocation, null);
+  assert.equal((await q('select last_lat,last_lng,last_seen_at from teams where id=$1', [team1]))[0].lastLat, null);
+  assert.equal((await request(app).post(`/api/incidents/${id}/status`).set(as(tokens.r1)).send({ status: 'RESOLVED' })).status, 200);
+});
+
 test('audit trail captures priority + AI decision; filters and analytics work', async () => {
   const a = await request(app).get('/api/admin/audit?q=verified').set(as(tokens.admin));
   assert.ok(a.body.items.some(i => /AI suggested/.test(i.detail || '')));
@@ -262,7 +285,7 @@ test('audit trail captures priority + AI decision; filters and analytics work', 
   const none = await request(app).get('/api/incidents?status=active').set(as(tokens.admin));
   assert.equal(none.body.total, 2); // the unverified SOS and nearby possible duplicate remain visible
   const an = await request(app).get('/api/analytics').set(as(tokens.view));
-  assert.equal(an.body.kpis.resolved, 1); assert.equal(an.body.kpis.avgRating, 5); assert.equal(an.body.daily.length, 14);
+  assert.equal(an.body.kpis.resolved, 2); assert.equal(an.body.kpis.avgRating, 5); assert.equal(an.body.daily.length, 14);
   assert.equal((await request(app).get('/api/analytics?days=7').set(as(tokens.view))).body.daily.length, 7);
 });
 

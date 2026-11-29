@@ -30,11 +30,15 @@ export function staffView(inc, role) {
 }
 
 export async function publicView(inc) {
-  const [team] = inc.teamId ? await q('select name from teams where id=$1', [inc.teamId]) : [];
+  const [team] = inc.teamId ? await q('select name,last_lat,last_lng,last_seen_at from teams where id=$1', [inc.teamId]) : [];
   const events = (await getEvents(inc.id)).filter(e => e.status).map(e => ({ at: e.at, status: e.status, label: e.label }));
+  const locationFresh = team?.lastSeenAt && Date.now() - new Date(team.lastSeenAt).getTime() < 2 * 60 * 1000;
   return {
     id: inc.id, type: inc.type, status: inc.status, title: inc.title, address: inc.address, createdAt: inc.createdAt, isSos: !!inc.isSos,
-    resolvedAt: inc.resolvedAt, teamName: team?.name || null, severity: inc.severity, rating: inc.rating, events
+    resolvedAt: inc.resolvedAt, teamName: team?.name || null,
+    responderLocation: inc.status === 'EN_ROUTE' && locationFresh && team.lastLat != null && team.lastLng != null
+      ? { lat: team.lastLat, lng: team.lastLng, updatedAt: team.lastSeenAt } : null,
+    severity: inc.severity, rating: inc.rating, events
   };
 }
 
@@ -50,7 +54,11 @@ export async function broadcast(id, event = 'incident:update') {
 }
 export const broadcastTeams = async () => {
   const teams = await q('select id,name,base,status,unit_type,base_lat,base_lng,last_lat,last_lng,last_seen_at from teams order by name');
-  for (const r of ['ADMIN', 'DISPATCHER', 'VIEWER', 'RESPONDER']) emit('role:' + r, 'team:update', teams);
+  for (const r of ['ADMIN', 'DISPATCHER']) emit('role:' + r, 'team:update', teams);
+  const publicTeams = teams.map(({ lastLat, lastLng, lastSeenAt, ...team }) => team);
+  emit('role:VIEWER', 'team:update', publicTeams);
+  emit('role:RESPONDER', 'team:update', publicTeams);
+  teams.forEach(team => emit('team:' + team.id, 'team:update', [team]));
 };
 
 export async function addEvent(incidentId, status, label, actor, note = null) {
