@@ -15,8 +15,10 @@ import Analytics from './pages/Analytics.jsx';
 import AuditLog from './pages/AuditLog.jsx';
 import AdminPage from './pages/AdminPage.jsx';
 import Alerts from './pages/Alerts.jsx';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import SplashScreen from './components/SplashScreen.jsx';
+import { flushQueue, watchQueue } from './lib/offlineQueue.js';
+import { toast } from './components/ui.jsx';
 /** Frontend guard is only for UX — the real permission checks run on the server. */
 function Guard({ roles, children }) {
   const { user, ready } = useAuth();
@@ -30,6 +32,19 @@ const OPS = ['ADMIN', 'DISPATCHER'], ALL = ['ADMIN', 'DISPATCHER', 'VIEWER'];
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
+
+  useEffect(() => {
+    let stop;
+    watchQueue().then(unsubscribe => { stop = unsubscribe; });
+    const sent = event => {
+      const mine = JSON.parse(localStorage.getItem('rq_mine') || '[]');
+      localStorage.setItem('rq_mine', JSON.stringify([event.detail.id, ...mine].slice(0, 10)));
+      toast(`Saved report sent. Tracking ID: ${event.detail.id}`, 'success');
+    };
+    window.addEventListener('rapidresq:report-sent', sent);
+    flushQueue();
+    return () => { stop?.(); window.removeEventListener('rapidresq:report-sent', sent); };
+  }, []);
 
   return (
     <>

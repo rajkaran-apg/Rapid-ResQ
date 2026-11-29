@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth.jsx';
 import { NEXT_STATUS, NEXT_LABEL, SEVERITIES, SEV_CLASS, TYPES, TYPE_ICON } from '../lib/constants.js';
 import { ErrorBox, Spinner, SeverityBadge, StatusBadge, Timeline, toast } from '../components/ui.jsx';
 import { SinglePin } from '../components/MapView.jsx';
+import { enqueueRequest } from '../lib/offlineQueue.js';
 
 export default function IncidentDetail() {
   const { id } = useParams(); const { user } = useAuth();
@@ -19,8 +20,14 @@ export default function IncidentDetail() {
   const role = user.role;
   const act = async (path, body, msg, method = 'POST') => {
     setBusy(true);
-    try { await api(`/incidents/${id}/${path}`, { method, body }); toast(msg, 'success'); setNote(''); await reload(); }
-    catch (e) { toast(e.message, 'error'); }
+    const requestBody = path === 'status' ? { ...body, expectedStatus: i.status } : body;
+    try { await api(`/incidents/${id}/${path}`, { method, body: requestBody }); toast(msg, 'success'); setNote(''); await reload(); }
+    catch (e) {
+      if (path === 'status' && e.status === 0) {
+        await enqueueRequest({ kind: 'status', incidentId: id, body: requestBody });
+        toast('Saved on this phone. It will sync when internet returns.', 'success');
+      } else toast(e.message, 'error');
+    }
     setBusy(false);
   };
   const canOps = ['ADMIN', 'DISPATCHER'].includes(role);
@@ -35,7 +42,7 @@ export default function IncidentDetail() {
       <Link to={role === 'RESPONDER' ? '/app/assignments' : '/app'} className="text-sm text-slate-400">← Back</Link>
       <div className="card mt-2">
         <div className="flex items-start justify-between gap-2">
-          <div><div className="font-mono text-sm text-slate-400">{i.id}</div><h1 className="text-xl font-bold">{TYPE_ICON[i.type]} {i.type}</h1></div>
+          <div><div className="font-mono text-sm text-slate-400">{i.id}</div><h1 className="text-xl font-bold">{TYPE_ICON[i.type]} {i.type} {i.isSos && <span className="ml-2 rounded-full bg-red-600 px-2 py-1 align-middle text-xs font-extrabold text-white">SOS</span>}</h1></div>
           <div className="flex flex-col items-end gap-1"><SeverityBadge s={i.severity} /><StatusBadge s={i.status} /></div>
         </div>
         <p className="mt-3 whitespace-pre-wrap text-slate-200">{i.description}</p>
@@ -52,7 +59,7 @@ export default function IncidentDetail() {
           <div className="mt-1 text-sm text-slate-300">Type: <b>{i.aiType}</b> · Priority: <b>{i.aiSeverity}</b> · Confidence: {Math.round(i.aiConfidence * 100)}%</div>
           {i.aiDecision && <div className="mt-1 text-xs text-slate-400">Decision logged: {i.aiDecision === 'ACCEPTED' ? 'AI suggestion accepted' : 'AI suggestion overridden by operator'}</div>}</div>)}
 
-      {role === 'ADMIN' && i.status === 'REPORTED' && (
+      {canOps && i.status === 'REPORTED' && (
         <div className="card mt-3"><h3 className="font-bold">Verify incident</h3>
           <label className="lbl">Set priority {i.aiSeverity && <span className="normal-case text-purple-300">(AI suggests {i.aiSeverity})</span>}</label>
           <div className="grid grid-cols-4 gap-2">{SEVERITIES.map(s => <button key={s} onClick={() => setSev(s)} className={`rounded-xl border py-2 text-sm font-semibold ${chosen === s ? SEV_CLASS[s] + ' ring-2 ring-white/40' : 'border-white/10 bg-slate-800'}`}>{s}</button>)}</div>

@@ -6,15 +6,15 @@ import { q } from './db.js';
 import { uid } from './http.js';
 import { audit } from './audit.js';
 
-export const signToken = user => jwt.sign({ sub: user.id }, config.jwtSecret, { expiresIn: '8h' });
+export const signToken = user => jwt.sign({ sub: user.id, tv: user.tokenVersion ?? 0 }, config.jwtSecret, { expiresIn: '8h' });
 export const hashPassword = pw => bcrypt.hash(pw, 10);
 export const checkPassword = (pw, hash) => bcrypt.compare(pw, hash);
 
 export async function userFromToken(token) {
   try {
-    const { sub } = jwt.verify(token, config.jwtSecret);
-    const [u] = await q('select id,name,email,phone,role,team_id,active,email_verified from users where id=$1', [sub]);
-    return u && u.active ? u : null;
+    const { sub, tv } = jwt.verify(token, config.jwtSecret);
+    const [u] = await q('select id,name,email,phone,role,team_id,active,email_verified,token_version from users where id=$1', [sub]);
+    return u && u.active && Number(tv) === Number(u.tokenVersion) ? u : null;
   } catch { return null; }
 }
 

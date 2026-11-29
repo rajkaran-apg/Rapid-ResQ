@@ -1,13 +1,16 @@
-import { test, before } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import request from 'supertest';
+import { io as connectSocket } from 'socket.io-client';
 import { initDb, q } from '../db.js';
 import { createApp } from '../app.js';
+import { initRealtime } from '../realtime.js';
 import { hashPassword } from '../auth.js';
-import { outbox } from '../mailer.js';
+import { outbox, sendViaBrevo } from '../mailer.js';
 import { uid } from '../http.js';
 
-let app; const tokens = {}; let team1, team2, incId;
+let app, server, realtime, realtimeUrl; const tokens = {}; let team1, team2, incId;
 const lastCode = to => { const m = [...outbox].reverse().find(o => o.to === to); return m.text.match(/\d{6}/)[0]; };
 
 async function mkUser(role, email, teamId = null) {
@@ -23,12 +26,18 @@ async function login(email) {
 const as = (t) => ({ Authorization: 'Bearer ' + t });
 
 before(async () => {
-  await initDb(); app = createApp();
+  await initDb(); app = createApp(); server = http.createServer(app); realtime = initRealtime(server);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  realtimeUrl = `http://127.0.0.1:${server.address().port}`;
   team1 = uid(); team2 = uid();
   await q("insert into teams(id,name,base) values($1,'Alpha','Palasia'),($2,'Bravo','Rau')", [team1, team2]);
   await mkUser('ADMIN', 'admin@t.in'); await mkUser('DISPATCHER', 'disp@t.in'); await mkUser('VIEWER', 'view@t.in');
   await mkUser('RESPONDER', 'resp1@t.in', team1); await mkUser('RESPONDER', 'resp2@t.in', team2);
   for (const [k, e] of [['admin', 'admin@t.in'], ['disp', 'disp@t.in'], ['view', 'view@t.in'], ['r1', 'resp1@t.in'], ['r2', 'resp2@t.in']]) tokens[k] = await login(e);
+});
+
+after(async () => {
+  if (realtime) await new Promise(resolve => realtime.close(resolve));
 });
 
 test('MFA: wrong password rejected, wrong OTP rejected, no token without OTP', async () => {
@@ -48,10 +57,42 @@ test('public account registration is disabled', async () => {
 });
 
 test('password reset flow', async () => {
+  const oldToken = tokens.view;
   await request(app).post('/api/auth/forgot').send({ email: 'view@t.in' });
   const r = await request(app).post('/api/auth/reset').send({ email: 'view@t.in', code: lastCode('view@t.in'), password: 'NewPass123' });
   assert.equal(r.status, 200);
-  assert.equal((await request(app).post('/api/auth/login').send({ email: 'view@t.in', password: 'NewPass123' })).body.step, 'otp');
+  assert.equal((await request(app).get('/api/auth/me').set(as(oldToken))).status, 401);
+  // A separate test identity avoids bypassing the production OTP resend cooldown.
+  await mkUser('VIEWER', 'view-after-reset@t.in');
+  tokens.view = await login('view-after-reset@t.in');
+});
+
+test('OTP email requests have a per-address resend cooldown', async () => {
+  const first = await request(app).post('/api/auth/forgot').send({ email: 'unknown-throttle@t.in' });
+  const second = await request(app).post('/api/auth/forgot').send({ email: 'unknown-throttle@t.in' });
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 429);
+  assert.match(second.body.error, /wait before trying again/i);
+});
+
+test('Brevo HTTPS mail transport sends both HTML and plain text with a timeout', async () => {
+  let requestDetails;
+  const sent = await sendViaBrevo('recipient@example.test', 'RapidResQ code', 'Your code is 123456', {
+    apiKey: 'test-only-key',
+    from: 'RapidResQ <sender@example.test>',
+    fetchImpl: async (url, options) => {
+      requestDetails = { url, options, body: JSON.parse(options.body) };
+      return { ok: true, status: 201 };
+    }
+  });
+  assert.equal(sent, true);
+  assert.equal(requestDetails.url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(requestDetails.options.headers['api-key'], 'test-only-key');
+  assert.equal(requestDetails.body.sender.email, 'sender@example.test');
+  assert.equal(requestDetails.body.to[0].email, 'recipient@example.test');
+  assert.equal(requestDetails.body.textContent, 'Your code is 123456');
+  assert.match(requestDetails.body.htmlContent, /Your code is 123456/);
+  assert.ok(requestDetails.options.signal);
 });
 
 test('citizen reports an incident (validation + AI triage + email)', async () => {
@@ -70,27 +111,51 @@ test('citizen reports an incident (validation + AI triage + email)', async () =>
   assert.equal(pub.status, 200); assert.equal(pub.body.reporterPhone, undefined);
 });
 
+test('one-tap SOS is idempotent, token-protected, and ordered as an emergency', async () => {
+  const clientRequestId = uid();
+  const body = { type: 'Other', isSos: true, description: 'SOS — details pending', address: '22.75, 75.89', lat: 22.75, lng: 75.89, reporterName: 'Anonymous SOS', clientRequestId };
+  const missingLocation = await request(app).post('/api/incidents').send({ ...body, clientRequestId: uid(), lat: undefined, lng: undefined });
+  assert.equal(missingLocation.status, 400);
+  const first = await request(app).post('/api/incidents').send(body);
+  assert.equal(first.status, 201); assert.ok(first.body.editToken); const sosId = first.body.id;
+  const retry = await request(app).post('/api/incidents').send(body);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body)); assert.equal(retry.body.id, sosId); assert.equal(retry.body.editToken, first.body.editToken);
+  const sos = await request(app).get('/api/incidents').set(as(tokens.disp));
+  assert.equal(sos.body.items[0].id, sosId); assert.equal(sos.body.items[0].isSos, true);
+  const row = (await q('select reporter_phone,is_sos,sos_edit_token_hash from incidents where id=$1', [sosId]))[0];
+  assert.equal(row.reporterPhone, null); assert.equal(row.isSos, true); assert.notEqual(row.sosEditTokenHash, first.body.editToken);
+  const update = await request(app).patch(`/api/track/${sosId}/details`).send({ token: 'wrong-token-that-is-long-enough', description: 'Two people need help near the north entrance', address: 'North entrance, Indore' });
+  assert.equal(update.status, 403);
+  const edited = await request(app).patch(`/api/track/${sosId}/details`).send({ token: first.body.editToken, description: 'Two people need help near the north entrance', address: 'North entrance, Indore', reporterPhone: '9876543210' });
+  assert.equal(edited.status, 200);
+  assert.equal((await q('select description,reporter_phone from incidents where id=$1', [sosId]))[0].description, 'Two people need help near the north entrance');
+});
+
 test('RBAC enforced by backend + denials audited', async () => {
-  for (const [who, path] of [['view', 'verify'], ['disp', 'verify'], ['r1', 'verify']]) {
+  for (const [who, path] of [['view', 'verify'], ['r1', 'verify']]) {
     const r = await request(app).post(`/api/incidents/${incId}/verify`).set(as(tokens[who])).send({ severity: 'High' });
     assert.equal(r.status, 403, who);
   }
+  const verified = await request(app).post(`/api/incidents/${incId}/verify`).set(as(tokens.disp)).send({ severity: 'Critical' });
+  assert.equal(verified.status, 200);
+  const rejectedReport = await request(app).post('/api/incidents').send({ type: 'Accident', description: 'A second report for dispatcher rejection testing', address: 'MG Road, Indore', reporterName: 'Test citizen', reporterPhone: '9876543211' });
+  assert.equal(rejectedReport.status, 201);
+  const rejected = await request(app).post(`/api/incidents/${rejectedReport.body.id}/reject`).set(as(tokens.disp)).send({ reason: 'Duplicate test report' });
+  assert.equal(rejected.status, 200);
   assert.equal((await request(app).get('/api/admin/users').set(as(tokens.disp))).status, 403);
   assert.equal((await request(app).get('/api/admin/audit').set(as(tokens.view))).status, 403);
   const a = await request(app).get('/api/admin/audit?outcome=DENIED').set(as(tokens.admin));
   assert.ok(a.body.total >= 4);
   // viewer sees no reporter contact
   const v = await request(app).get('/api/incidents').set(as(tokens.view));
-  assert.equal(v.body.items[0].reporterPhone, undefined);
+  assert.equal(v.body.items.find(i => i.id === incId).reporterPhone, undefined);
   const ad = await request(app).get('/api/incidents').set(as(tokens.admin));
-  assert.equal(ad.body.items[0].reporterPhone, '9876543210');
+  assert.equal(ad.body.items.find(i => i.id === incId).reporterPhone, '9876543210');
 });
 
 test('full lifecycle: verify → assign → accept → en route → on site → resolve → review', async () => {
-  // cannot assign before verification
-  assert.equal((await request(app).post(`/api/incidents/${incId}/assign`).set(as(tokens.disp)).send({ teamId: team1 })).status, 400);
-  const v = await request(app).post(`/api/incidents/${incId}/verify`).set(as(tokens.admin)).send({ severity: 'Critical' });
-  assert.equal(v.status, 200);
+  // The dispatcher verification above moves this report into the verified queue.
+  assert.equal((await request(app).get(`/api/incidents/${incId}`).set(as(tokens.admin))).body.incident.status, 'VERIFIED');
   const as1 = await request(app).post(`/api/incidents/${incId}/assign`).set(as(tokens.disp)).send({ teamId: team1 });
   assert.equal(as1.status, 200);
   // team is now busy → cannot double-book
@@ -101,6 +166,7 @@ test('full lifecycle: verify → assign → accept → en route → on site → 
   assert.equal((await request(app).get('/api/incidents').set(as(tokens.r2))).body.total, 0);
   // skipping steps is rejected
   assert.equal((await request(app).post(`/api/incidents/${incId}/status`).set(as(tokens.r1)).send({ status: 'ON_SITE' })).status, 400);
+  assert.equal((await request(app).post(`/api/incidents/${incId}/status`).set(as(tokens.r1)).send({ status: 'ACCEPTED', expectedStatus: 'VERIFIED' })).status, 409);
   for (const s of ['ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED'])
     assert.equal((await request(app).post(`/api/incidents/${incId}/status`).set(as(tokens.r1)).send({ status: s, note: 'ok' })).status, 200, s);
   const [t] = await q('select status from teams where id=$1', [team1]);
@@ -119,9 +185,10 @@ test('audit trail captures priority + AI decision; filters and analytics work', 
   const f = await request(app).get('/api/incidents?status=RESOLVED&type=Fire&severity=Critical&location=vijay').set(as(tokens.admin));
   assert.equal(f.body.total, 1);
   const none = await request(app).get('/api/incidents?status=active').set(as(tokens.admin));
-  assert.equal(none.body.total, 0);
+  assert.equal(none.body.total, 1); // the unverified SOS remains active and visible
   const an = await request(app).get('/api/analytics').set(as(tokens.view));
   assert.equal(an.body.kpis.resolved, 1); assert.equal(an.body.kpis.avgRating, 5); assert.equal(an.body.daily.length, 14);
+  assert.equal((await request(app).get('/api/analytics?days=7').set(as(tokens.view))).body.daily.length, 7);
 });
 
 test('admin manages users and teams; cannot demote self', async () => {
@@ -136,6 +203,34 @@ test('admin manages users and teams; cannot demote self', async () => {
   const u = (await request(app).get('/api/admin/users').set(as(tokens.admin))).body.find(x => x.email === 'resp2@t.in');
   await request(app).patch('/api/admin/users/' + u.id).set(as(tokens.admin)).send({ active: false });
   assert.equal((await request(app).get('/api/incidents').set(as(tokens.r2))).status, 401);
+});
+
+test('role changes revoke tokens and disconnect active sockets', async () => {
+  await mkUser('RESPONDER', 'socket@t.in', team1);
+  const token = await login('socket@t.in');
+  const socket = connectSocket(realtimeUrl, { auth: { token }, transports: ['websocket'] });
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Socket connection timed out')), 5000);
+    socket.once('connect', () => { clearTimeout(timeout); resolve(); });
+    socket.once('connect_error', error => { clearTimeout(timeout); reject(error); });
+  });
+  const disconnected = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Socket was not revoked')), 5000);
+    socket.once('disconnect', reason => { clearTimeout(timeout); resolve(reason); });
+  });
+  const user = (await request(app).get('/api/admin/users').set(as(tokens.admin))).body.find(u => u.email === 'socket@t.in');
+  const changed = await request(app).patch(`/api/admin/users/${user.id}`).set(as(tokens.admin)).send({ role: 'VIEWER' });
+  assert.equal(changed.status, 200);
+  await disconnected;
+  socket.close();
+  assert.equal((await request(app).get('/api/auth/me').set(as(token))).status, 401);
+});
+
+test('logout invalidates the current token', async () => {
+  await mkUser('VIEWER', 'logout@t.in');
+  const token = await login('logout@t.in');
+  assert.equal((await request(app).post('/api/auth/logout').set(as(token))).status, 200);
+  assert.equal((await request(app).get('/api/auth/me').set(as(token))).status, 401);
 });
 
 test('account locks after 5 wrong passwords', async () => {

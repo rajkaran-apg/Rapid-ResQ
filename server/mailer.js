@@ -5,6 +5,39 @@ export const outbox = []; // used by automated tests only
 
 let smtpTransport;
 
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+function senderDetails(value) {
+  const match = String(value).match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  return match ? { name: match[1].replace(/^"|"$/g, ''), email: match[2] } : { name: 'RapidResQ', email: String(value).trim() };
+}
+
+export async function sendViaBrevo(to, subject, text, { apiKey = config.brevoApiKey, from = config.mailFrom, fetchImpl = fetch } = {}) {
+  if (!apiKey || !from || !to) return false;
+  try {
+    const response = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'api-key': apiKey, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sender: senderDetails(from),
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+        htmlContent: `<html><body style="font-family:Arial,sans-serif;color:#0b1f33"><h2>${escapeHtml(subject)}</h2><pre style="font:inherit;white-space:pre-wrap">${escapeHtml(text)}</pre></body></html>`
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) {
+      console.error('Email send failed via Brevo: HTTP', response.status);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error('Email send failed via Brevo:', error.message);
+    return false;
+  }
+}
+
 function getSmtpTransport() {
   if (!smtpTransport) {
     const { host, port, user, pass } = config.smtp;
@@ -25,6 +58,9 @@ export async function sendMail(to, subject, text) {
     return true;
   }
 
+  const brevoFirst = config.mailProvider === 'brevo';
+  if (brevoFirst && config.brevoApiKey && await sendViaBrevo(to, subject, text)) return true;
+
   const { host, user, pass, from } = config.smtp;
   if (host && user && pass) {
     try {
@@ -35,6 +71,8 @@ export async function sendMail(to, subject, text) {
       console.error('Email send failed via SMTP:', err.message);
     }
   }
+
+  if (!brevoFirst && config.brevoApiKey && await sendViaBrevo(to, subject, text)) return true;
 
   const scriptUrl = process.env.GOOGLE_SCRIPT_URL;
   const scriptSecret = process.env.GOOGLE_SCRIPT_SECRET;
@@ -58,7 +96,7 @@ export async function sendMail(to, subject, text) {
     }
   }
 
-  console.error('Email unavailable: configure SMTP_HOST, SMTP_USER, and SMTP_PASS.');
+  console.error('Email unavailable: configure MAIL_PROVIDER/BREVO_API_KEY, SMTP, or Google Apps Script.');
   return false;
 }
 

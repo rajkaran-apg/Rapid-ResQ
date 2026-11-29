@@ -2,10 +2,12 @@ import pg from 'pg';
 import { config } from './config.js';
 
 let pool;
+let memoryDatabase = false;
 const camel = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]));
 
 /** Run a query; rows come back with camelCase keys. */
 export const q = async (text, params = []) => (await pool.query(text, params)).rows.map(camel);
+export const isMemoryDatabase = () => memoryDatabase;
 
 const SCHEMA = [
   `create table if not exists users (
@@ -14,6 +16,7 @@ const SCHEMA = [
     email_verified boolean not null default false, active boolean not null default true,
     failed_attempts integer not null default 0, locked_until timestamptz,
     created_at timestamptz not null default now())`,
+  `alter table users add column if not exists token_version integer not null default 0`,
   `create table if not exists teams (
     id text primary key, name text not null unique, base text, status text not null default 'AVAILABLE',
     created_at timestamptz not null default now())`,
@@ -21,7 +24,8 @@ const SCHEMA = [
     id text primary key, type text not null, severity text, status text not null default 'REPORTED',
     title text not null, description text not null default '', address text not null,
     lat double precision, lng double precision,
-    reporter_name text not null, reporter_phone text not null, reporter_email text,
+    reporter_name text not null, reporter_phone text, reporter_email text,
+    is_sos boolean not null default false, client_request_id text, sos_edit_token_hash text,
     team_id text, ai_type text, ai_severity text, ai_confidence double precision, ai_decision text,
     created_at timestamptz not null default now(),
     verified_at timestamptz, assigned_at timestamptz, accepted_at timestamptz,
@@ -40,22 +44,32 @@ const SCHEMA = [
   `create table if not exists otps (
     id text primary key, user_id text not null, purpose text not null, code_hash text not null,
     expires_at timestamptz not null, attempts integer not null default 0)`,
+  `alter table incidents add column if not exists is_sos boolean not null default false`,
+  `alter table incidents add column if not exists client_request_id text`,
+  `alter table incidents add column if not exists sos_edit_token_hash text`,
+  `alter table incidents alter column reporter_phone drop not null`,
+  `create unique index if not exists idx_incidents_client_request on incidents (client_request_id)`,
   `create index if not exists idx_incidents_status on incidents (status)`,
+  `create index if not exists idx_incidents_created on incidents (created_at)`,
+  `create index if not exists idx_incidents_team_status on incidents (team_id, status)`,
   `create index if not exists idx_events_incident on incident_events (incident_id)`
 ];
 
 export async function initDb() {
-  if (config.databaseUrl) {
-    const local = /localhost|127\.0\.0\.1/.test(config.databaseUrl);
+  memoryDatabase = false;
+  const databaseUrl = config.env === 'test' ? config.testDatabaseUrl : config.databaseUrl;
+  if (databaseUrl) {
+    const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
     pool = new pg.Pool({
-  connectionString: config.databaseUrl,
-  ssl: local ? false : { rejectUnauthorized: true },
-  max: 10
-});
+      connectionString: databaseUrl,
+      ssl: local ? false : { rejectUnauthorized: true },
+      max: 10
+    });
   } else if (config.env !== 'production') {
     const { newDb } = await import('pg-mem');
     const { Pool } = newDb().adapters.createPg();
     pool = new Pool();
+    memoryDatabase = true;
     if (config.env !== 'test') console.warn('\n⚠  DATABASE_URL not set → using a TEMPORARY in-memory database. Data is lost on restart.\n   Set DATABASE_URL (free Neon/Supabase Postgres) for real persistence.\n');
   } else {
     throw new Error('DATABASE_URL is required in production');

@@ -1,19 +1,20 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   MapPin, Camera, Search, LogIn, Sun, Moon,
   ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2,
-  AlertTriangle, ClipboardList, Activity, Zap, ChevronRight
+  AlertTriangle, ClipboardList, Activity, Zap, ChevronRight, Siren, WifiOff
 } from 'lucide-react';
 
 import { api } from '../lib/api.js';
 import { TYPES, TYPE_ICON } from '../lib/constants.js';
-import { getPosition, reverseGeocode } from '../lib/geo.js';
+import { getPosition, getLastKnownPosition, locationErrorMessage, reverseGeocode } from '../lib/geo.js';
 import { MapPicker } from '../components/MapView.jsx';
 import { ErrorBox, toast } from '../components/ui.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { useTheme } from '../lib/theme.jsx';
+import { compressImage, enqueueRequest, queueCount } from '../lib/offlineQueue.js';
 
 export default function Report() {
   const nav = useNavigate();
@@ -38,6 +39,52 @@ export default function Report() {
   const [err, setErr] = useState('');
   const [done, setDone] = useState(null);
   const [trackId, setTrackId] = useState('');
+  const [pendingCount, setPendingCount] = useState(0);
+  const [sosBusy, setSosBusy] = useState(false);
+  const [sosDetails, setSosDetails] = useState({ description: '', address: '', reporterName: '', reporterPhone: '' });
+  const [sosDetailsOpen, setSosDetailsOpen] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => queueCount().then(setPendingCount).catch(() => {});
+    const failed = event => toast(`A saved action could not be sent: ${event.detail.message}`, 'error');
+    window.addEventListener('rapidresq:queue', refresh);
+    window.addEventListener('rapidresq:queue-failed', failed);
+    refresh();
+    return () => { window.removeEventListener('rapidresq:queue', refresh); window.removeEventListener('rapidresq:queue-failed', failed); };
+  }, []);
+
+  const saveOfflineReport = async body => {
+    const compressedImage = await compressImage(body.image);
+    const offlineBody = { ...body };
+    if (compressedImage) offlineBody.image = compressedImage;
+    else delete offlineBody.image;
+    const queued = await enqueueRequest({ kind: 'report', body: offlineBody });
+    setDone({ queued: true, localId: queued.id, isSos: !!body.isSos });
+    setPendingCount(count => count + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const sendSos = async () => {
+    if (sosBusy) return;
+    setSosBusy(true); setErr('');
+    try {
+      let point;
+      try { point = await getPosition(); } catch { point = getLastKnownPosition(); }
+      if (!point) throw new Error('Location is unavailable. Enable GPS once, then try SOS again.');
+      const body = { type: 'Other', isSos: true, description: 'SOS — details pending', address: `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`, lat: point.lat, lng: point.lng, reporterName: 'Anonymous SOS', clientRequestId: crypto.randomUUID() };
+      try {
+        const result = await api('/incidents', { method: 'POST', body });
+        const mine = JSON.parse(localStorage.getItem('rq_mine') || '[]');
+        localStorage.setItem('rq_mine', JSON.stringify([result.id, ...mine].slice(0, 10)));
+        setDone({ id: result.id, isSos: true, editToken: result.editToken });
+      } catch (error) {
+        if (error.status !== 0) throw error;
+        await saveOfflineReport(body);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) { toast(error.message || locationErrorMessage(error), 'error'); }
+    finally { setSosBusy(false); }
+  };
 
   const scrollToTracking = () => document.getElementById('track-report')?.scrollIntoView({
     behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
@@ -68,11 +115,8 @@ export default function Report() {
       const p = await getPosition();
       await place(p.lat, p.lng);
       toast('Location captured successfully', 'success');
-    } catch {
-      toast(
-        'Could not get GPS. Allow location permission or tap on the map.',
-        'error'
-      );
+    } catch (error) {
+      toast(locationErrorMessage(error), 'error');
     } finally {
       setGpsBusy(false);
     }
@@ -130,7 +174,7 @@ export default function Report() {
     setBusy(true);
 
     try {
-      const body = { ...f };
+      const body = { ...f, clientRequestId: crypto.randomUUID() };
 
       if (!body.reporterEmail) delete body.reporterEmail;
       if (!body.image) delete body.image;
@@ -140,10 +184,13 @@ export default function Report() {
         delete body.lng;
       }
 
-      const r = await api('/incidents', {
-        method: 'POST',
-        body
-      });
+      let r;
+      try { r = await api('/incidents', { method: 'POST', body }); }
+      catch (error) {
+        if (error.status !== 0) throw error;
+        await saveOfflineReport(body);
+        return;
+      }
 
       const mine = JSON.parse(
         localStorage.getItem('rq_mine') || '[]'
@@ -178,42 +225,55 @@ export default function Report() {
   };
 
   if (done) {
+    const reportId = typeof done === 'string' ? done : done.id;
     return (
       <div className="min-h-screen px-4 py-10" style={{ background: 'var(--app-bg)' }}>
         <div className="card mx-auto mt-8 max-w-md p-6 text-center">
           <div className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-emerald-500/10">
-            <CheckCircle2 size={46} className="text-emerald-500" />
+            {done.queued ? <WifiOff size={40} className="text-amber-400" /> : <CheckCircle2 size={46} className="text-emerald-500" />}
           </div>
 
           <h2 className="mt-5 text-2xl font-extrabold">
-            Report submitted!
+            {done.queued ? 'Saved on this phone' : done.isSos ? 'SOS sent to control room' : 'Report submitted!'}
           </h2>
 
           <p className="mt-2 text-sm" style={secondaryStyle}>
-            Your emergency report has been received. Our control room will
-            verify the details and coordinate a response.
+            {done.queued ? 'This report is stored securely on this phone and will be sent automatically when internet returns.' : done.isSos ? 'Your location has been shared with the control room. Add more details whenever it is safe.' : 'Your emergency report has been received. Our control room will verify the details and coordinate a response.'}
           </p>
 
           <div className="my-5 rounded-2xl p-4" style={{ background: 'var(--surface-soft)' }}>
             <p className="text-xs font-semibold uppercase tracking-wider" style={secondaryStyle}>
-              Your tracking ID
+              {done.queued ? 'Local reference (not a tracking ID)' : 'Your tracking ID'}
             </p>
             <div className="mt-2 break-all font-mono text-2xl font-bold tracking-wider">
-              {done}
+              {done.queued ? done.localId.slice(0, 8).toUpperCase() : reportId}
             </div>
           </div>
 
           <button
             className="btn w-full"
-            onClick={() => nav('/track/' + done)}
+            disabled={done.queued}
+            onClick={() => nav('/track/' + reportId)}
           >
-            Track live status <ArrowRight size={18} />
+            {done.queued ? 'Tracking starts after it is sent' : 'Track live status'} <ArrowRight size={18} />
           </button>
+
+          {done.isSos && done.editToken && <div className="mt-4 rounded-2xl border border-red-500/25 p-4 text-left">
+            <button className="text-sm font-bold text-red-400" onClick={() => setSosDetailsOpen(open => !open)}>{sosDetailsOpen ? 'Hide' : 'Add more details'} about this SOS</button>
+            {sosDetailsOpen && <form className="mt-3 space-y-3" onSubmit={async e => { e.preventDefault(); try { await api(`/track/${reportId}/details`, { method: 'PATCH', body: { token: done.editToken, ...sosDetails } }); toast('SOS details shared with control room', 'success'); setSosDetailsOpen(false); } catch (error) { toast(error.message, 'error'); } }}>
+              <textarea className="inp" required minLength={10} placeholder="What happened?" value={sosDetails.description} onChange={e => setSosDetails(x => ({ ...x, description: e.target.value }))} />
+              <input className="inp" required placeholder="Address or landmark" value={sosDetails.address} onChange={e => setSosDetails(x => ({ ...x, address: e.target.value }))} />
+              <input className="inp" placeholder="Your name (optional)" value={sosDetails.reporterName} onChange={e => setSosDetails(x => ({ ...x, reporterName: e.target.value }))} />
+              <input className="inp" type="tel" placeholder="Phone number (optional)" value={sosDetails.reporterPhone} onChange={e => setSosDetails(x => ({ ...x, reporterPhone: e.target.value }))} />
+              <button className="btn w-full">Send details</button>
+            </form>}
+          </div>}
 
           <button
             className="btn-ghost btn mt-3 w-full"
             onClick={() => {
               setDone(null);
+              setSosDetailsOpen(false);
               setStep(1);
               setF({
                 type: 'Accident',
@@ -300,6 +360,12 @@ export default function Report() {
             </p>
           </div>
         </div>
+
+        <button type="button" onClick={sendSos} disabled={sosBusy} className="mb-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-red-600 px-5 py-4 text-lg font-extrabold text-white shadow-lg shadow-red-900/30 transition hover:bg-red-500 active:scale-[.99] disabled:opacity-70" aria-label="Send an emergency SOS with your location">
+          <Siren size={23} className={sosBusy ? 'animate-pulse' : ''} />{sosBusy ? 'Getting your location…' : 'Send emergency SOS'}
+        </button>
+        <p className="-mt-3 mb-5 text-center text-xs" style={secondaryStyle}>One tap shares your current or last known location. For immediate life-threatening emergencies, call 112.</p>
+        {pendingCount > 0 && <div className="mb-5 flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-amber-300"><WifiOff size={17} /> {pendingCount} saved {pendingCount === 1 ? 'action' : 'actions'} waiting for internet.</div>}
 
         {/* Intro */}
         <section className="rr-report-hero mb-6">

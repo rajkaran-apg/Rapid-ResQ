@@ -27,7 +27,7 @@ export default function Dispatch() {
             <h2 className="mb-2 font-bold">Ready to dispatch ({toAssign.length})</h2>
             <div className="grid gap-3">{toAssign.length === 0 && <Empty>Nothing waiting for a team.</Empty>}
               {toAssign.map(i => <IncidentCard key={i.id} i={i} draggable selected={pick === i.id} onClick={() => setPick(pick === i.id ? '' : i.id)} onDragStart={e => e.dataTransfer.setData('text/plain', i.id)} />)}</div>
-            {toVerify.length > 0 && <><h2 className="mb-2 mt-5 font-bold">Awaiting admin verification ({toVerify.length})</h2>
+            {toVerify.length > 0 && <><h2 className="mb-2 mt-5 font-bold">Awaiting verification ({toVerify.length})</h2>
               <div className="grid gap-3">{toVerify.map(i => <IncidentCard key={i.id} i={i} to={`/app/incident/${i.id}`} />)}</div></>}
           </div>
           <div>

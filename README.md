@@ -7,10 +7,12 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 
 | Slide requirement | Implementation |
 |---|---|
-| Citizen report + tracking | Public form (GPS / map pin / photo), unguessable ID `RR-XXXXXXXX`, live tracking page, review after resolve |
+| Citizen report + tracking | Public form (GPS / map pin / photo), unguessable ID `RR-XXXXXXXX`, live tracking page, review after resolve; retry-safe request IDs prevent duplicate reports |
+| One-tap SOS | Shares current or last known GPS location, appears first in dispatch, and lets the sender add details using a private edit token |
+| Offline recovery | Reports and responder status changes queue on the device only after network failures; they sync in order when connectivity returns, with a local reference until a real tracking ID exists |
 | Verify → Assign → Respond → Resolve | Server-side state machine; invalid jumps rejected; team double-booking impossible (atomic claim) |
 | Real-time updates | Socket.IO with JWT auth; rooms per role/team/incident; dashboards, dispatch, tracking update without refresh |
-| MFA + email | Password → 6-digit email OTP (HMAC-hashed, 10 min, 5 tries); email verification; password reset; incident emails to citizen + responders (SMTP) |
+| MFA + email | Password → 6-digit email OTP (HMAC-hashed, 10 min, 5 tries); email verification; password reset; SMTP, Brevo HTTPS, and the configured mail script provider |
 | RBAC | Admin / Dispatcher / Responder / Viewer checked in backend on every route; viewers never get reporter contact; responders only see their team's incidents |
 | Drill-down filters | Date, location, type, severity, status, team, text search; KPI cards click-through |
 | Audit trail | Actor, action, time, incident, IP, outcome; denied permissions + failed logins also logged |
@@ -18,7 +20,7 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 | Dashboards / graphs | Live KPIs, response & resolution time, resolution rate, ratings, Recharts graphs, team performance |
 | AI triage | Naive-Bayes NLP model (type + priority + confidence); admin reviews; suggestion and final decision logged |
 | Cloud deployment | Postgres (Neon/Supabase), Render single service (API + WebSocket + web), env-based secrets, HTTPS |
-| Mobile app | Capacitor Android app from the same code |
+| Mobile app | Capacitor Android app from the same code; native tokens use Android secure storage and network changes trigger offline sync |
 
 Security: bcrypt passwords, JWT (8h), account lock after 5 failed logins, rate limiting, Zod validation, Helmet headers, CORS allow-list.
 
@@ -63,11 +65,12 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
 7. Viewer account se RBAC dikhao: contact hidden, admin pages blocked. (API se bhi 403 aata hai.)
 
 ## Tests / AI evaluation
-    npm test            # 9 automated API tests (auth, MFA, RBAC, lifecycle, audit, lockout)
+    npm test            # API tests (auth, MFA, RBAC, lifecycle, audit, SOS, retry safety)
     npm run eval:ai     # cross-validation accuracy of triage model
 
 ## Honest limitations (viva me bata sakte ho)
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
 - Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
+- Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
 - Push notifications aur live GPS team tracking slide ke "Future Enhancements" me hain; abhi in-app live alerts + email hain.
 - Render free plan sleep karta hai; Gmail SMTP daily limit hai.

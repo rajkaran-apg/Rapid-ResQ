@@ -65,7 +65,7 @@ export function Login() {
   });
   const otp = run(async () => {
     const r = await api('/auth/login/verify', { method: 'POST', body: { email, code } });
-    signIn(r.token, r.user);
+    await signIn(r.token, r.user);
     nav(HOME[r.user.role], { replace: true });
   });
 

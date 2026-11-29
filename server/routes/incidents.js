@@ -7,6 +7,7 @@ import { authenticate, requireRole } from '../auth.js';
 import { audit } from '../audit.js';
 import { triage } from '../ai/triage.js';
 import { config } from '../config.js';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   INCIDENT_COLS, FLOW, LABEL, getEvents, mustGetIncident, staffView, publicView, broadcast, broadcastTeams,
   addEvent, notify, moveTo, emailReporter, emailTeam
@@ -22,38 +23,88 @@ const trackLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, skip });
 // ---------------- PUBLIC: citizen report + tracking ----------------
 const reportSchema = z.object({
   type: z.enum(TYPES),
-  description: z.string().trim().min(10, 'Please describe the emergency (min 10 characters)').max(1500),
-  address: z.string().trim().min(3).max(300),
+  description: z.string().trim().max(1500).optional(),
+  address: z.string().trim().max(300).optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
-  reporterName: z.string().trim().min(2).max(80),
-  reporterPhone: z.string().trim().regex(/^[+\d][\d\s-]{6,17}$/, 'Enter a valid phone number'),
+  reporterName: z.string().trim().min(2).max(80).optional(),
+  reporterPhone: z.string().trim().regex(/^[+\d][\d\s-]{6,17}$/, 'Enter a valid phone number').optional().or(z.literal('')),
   reporterEmail: z.string().trim().email().max(120).optional().or(z.literal('')),
-  image: z.string().startsWith('data:image/').max(2_200_000).optional()
+  image: z.string().startsWith('data:image/').max(2_200_000).optional(),
+  isSos: z.boolean().optional(),
+  clientRequestId: z.string().uuid().optional()
+}).superRefine((b, ctx) => {
+  if (b.isSos) {
+    if (b.lat == null || b.lng == null) ctx.addIssue({ code: 'custom', path: ['lat'], message: 'Location is needed for an SOS. Please enable GPS or report normally.' });
+  } else {
+    if ((b.description || '').trim().length < 10) ctx.addIssue({ code: 'custom', path: ['description'], message: 'Please describe the emergency (min 10 characters)' });
+    if ((b.address || '').trim().length < 3) ctx.addIssue({ code: 'custom', path: ['address'], message: 'Enter an address or nearby landmark' });
+    if ((b.reporterName || '').trim().length < 2) ctx.addIssue({ code: 'custom', path: ['reporterName'], message: 'Enter your name' });
+    if (!b.reporterPhone) ctx.addIssue({ code: 'custom', path: ['reporterPhone'], message: 'Enter a contact number' });
+  }
 });
 
+const sosTokenFor = requestId => createHmac('sha256', config.jwtSecret).update(`sos:${requestId}`).digest('hex');
+const tokenHash = token => createHash('sha256').update(token).digest('hex');
+
 router.post('/incidents', reportLimiter, async (req, res) => {
-  const b = parse(reportSchema, req.body);
+  const b = parse(reportSchema, req.body), sos = !!b.isSos;
+  const requestId = b.clientRequestId || null;
+  if (requestId) {
+    const [existing] = await q('select id,is_sos from incidents where client_request_id=$1', [requestId]);
+    if (existing) {
+      if (!!existing.isSos !== sos) throw new HttpError(409, 'This report reference was already used. Please start a new report.');
+      return res.status(200).json({ id: existing.id, ...(sos ? { editToken: sosTokenFor(requestId) } : {}), duplicate: true });
+    }
+  }
   const id = newIncidentId();
-  const ai = triage(b.description);
-  const title = b.description.length > 70 ? b.description.slice(0, 67) + '…' : b.description;
-  await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence)
-           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-    [id, b.type, title, b.description, b.address, b.lat ?? null, b.lng ?? null, b.reporterName, b.reporterPhone, b.reporterEmail || null, ai.type, ai.severity, ai.confidence]);
+  const description = b.description || 'SOS — details pending';
+  const address = b.address || 'GPS location shared';
+  const reporterName = b.reporterName || 'Anonymous SOS';
+  const ai = triage(description);
+  const title = description.length > 70 ? description.slice(0, 67) + '…' : description;
+  const editToken = sos ? sosTokenFor(requestId || id) : null;
+  const inserted = await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence,is_sos,client_request_id,sos_edit_token_hash)
+           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+           on conflict(client_request_id) do nothing returning id`,
+    [id, sos ? (b.type || 'Other') : b.type, title, description, address, b.lat ?? null, b.lng ?? null, reporterName, b.reporterPhone || null, b.reporterEmail || null, ai.type, sos ? 'Critical' : ai.severity, ai.confidence, sos, requestId, editToken ? tokenHash(editToken) : null]);
+  if (!inserted.length && requestId) {
+    const [existing] = await q('select id,is_sos from incidents where client_request_id=$1', [requestId]);
+    if (!existing || !!existing.isSos !== sos) throw new HttpError(409, 'This report reference was already used. Please start a new report.');
+    return res.status(200).json({ id: existing.id, ...(sos ? { editToken: sosTokenFor(requestId) } : {}), duplicate: true });
+  }
+  if (!inserted.length) throw new HttpError(409, 'Could not save this report. Please retry.');
+  if (sos && requestId) await q('update incidents set sos_edit_token_hash=$2 where id=$1', [id, tokenHash(editToken)]);
   if (b.image) await q('insert into incident_images(incident_id,data) values($1,$2)', [id, b.image]);
-  await addEvent(id, 'REPORTED', LABEL.REPORTED, { name: b.reporterName, role: 'CITIZEN' });
-  await audit(null, 'Incident reported', { incidentId: id, detail: `AI suggestion: ${ai.type} / ${ai.severity} (${Math.round(ai.confidence * 100)}%)`, ip: req.ip });
-  await notify('ops', 'New incident reported', `${b.type} — ${b.address}`, 'warn', id);
+  await addEvent(id, 'REPORTED', LABEL.REPORTED, { name: reporterName, role: 'CITIZEN' });
+  await audit(null, sos ? 'SOS incident reported' : 'Incident reported', { incidentId: id, detail: `AI suggestion: ${ai.type} / ${sos ? 'Critical' : ai.severity} (${Math.round(ai.confidence * 100)}%)`, ip: req.ip });
+  await notify('ops', sos ? 'EMERGENCY SOS' : 'New incident reported', `${b.type} — ${address}`, sos ? 'critical' : 'warn', id);
   const inc = await mustGetIncident(id);
-  emailReporter(inc, `RapidResQ: we received your report (${id})`, `Hello ${b.reporterName},\n\nYour ${b.type} report has been received and will be verified by our control room shortly.`);
+  if (!sos) emailReporter(inc, `RapidResQ: we received your report (${id})`, `Hello ${reporterName},\n\nYour ${b.type} report has been received and will be verified by our control room shortly.`);
   await broadcast(id, 'incident:new');
-  res.status(201).json({ id });
+  res.status(201).json({ id, ...(sos ? { editToken } : {}) });
 });
 
 router.get('/track/:id', trackLimiter, async (req, res) => {
   const [inc] = await q(`select ${INCIDENT_COLS} from incidents where id=$1`, [req.params.id.toUpperCase()]);
   if (!inc) throw new HttpError(404, 'Incident not found. Check the ID.');
   res.json(await publicView(inc));
+});
+
+router.patch('/track/:id/details', trackLimiter, async (req, res) => {
+  const b = parse(z.object({ token: z.string().min(20).max(200), description: z.string().trim().min(10).max(1500), address: z.string().trim().min(3).max(300), reporterName: z.string().trim().min(2).max(80).optional(), reporterPhone: z.string().trim().regex(/^[+\d][\d\s-]{6,17}$/).optional().or(z.literal('')) }), req.body);
+  const [inc] = await q('select id,status,is_sos,sos_edit_token_hash from incidents where id=$1', [req.params.id.toUpperCase()]);
+  if (!inc) throw new HttpError(404, 'Incident not found. Check the ID.');
+  const actual = Buffer.from(tokenHash(b.token)), expected = Buffer.from(inc.sosEditTokenHash || '');
+  if (!inc.isSos || expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new HttpError(403, 'This edit link is invalid.');
+  if (inc.status !== 'REPORTED') throw new HttpError(409, 'The control room has started processing this SOS, so details can no longer be changed here.');
+  const name = b.reporterName || 'Anonymous SOS';
+  const updated = await q("update incidents set description=$2,title=$3,address=$4,reporter_name=$5,reporter_phone=$6 where id=$1 and status='REPORTED' returning id", [inc.id, b.description, b.description.slice(0, 70), b.address, name, b.reporterPhone || null]);
+  if (!updated.length) throw new HttpError(409, 'The control room has started processing this SOS, so details can no longer be changed here.');
+  await addEvent(inc.id, null, 'SOS details added by reporter', { name, role: 'CITIZEN' });
+  await audit(null, 'SOS details updated', { incidentId: inc.id, ip: req.ip });
+  await broadcast(inc.id);
+  res.json({ ok: true });
 });
 
 router.post('/track/:id/review', trackLimiter, async (req, res) => {
@@ -86,7 +137,7 @@ router.get('/incidents', async (req, res) => {
   if (f.to && !isNaN(Date.parse(f.to))) add('created_at <= ?', new Date(new Date(f.to).getTime() + 86400000 - 1));
   const w = where.length ? 'where ' + where.join(' and ') : '';
   const limit = Math.min(Number(f.limit) || 25, 200), offset = Number(f.offset) || 0;
-  const items = await q(`select ${INCIDENT_COLS} from incidents ${w} order by created_at desc limit ${limit} offset ${offset}`, params);
+  const items = await q(`select ${INCIDENT_COLS} from incidents ${w} order by is_sos desc, created_at desc limit ${limit} offset ${offset}`, params);
   const [{ n }] = await q(`select count(*) as n from incidents ${w}`, params);
   res.json({ items: items.map(i => staffView(i, u.role)), total: Number(n) });
 });
@@ -107,7 +158,7 @@ router.get('/incidents/:id', async (req, res) => {
   res.json({ incident: staffView(inc, req.user.role), events: await getEvents(inc.id), image: img?.data || null, team: team || null });
 });
 
-router.post('/incidents/:id/verify', requireRole('ADMIN'), async (req, res) => {
+router.post('/incidents/:id/verify', requireRole('ADMIN', 'DISPATCHER'), async (req, res) => {
   const b = parse(z.object({ severity: z.enum(SEVERITIES), type: z.enum(TYPES).optional() }), req.body);
   const inc = await mustGetIncident(req.params.id);
   if (inc.status !== 'REPORTED') throw new HttpError(400, 'Only newly reported incidents can be verified');
@@ -121,7 +172,7 @@ router.post('/incidents/:id/verify', requireRole('ADMIN'), async (req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/incidents/:id/reject', requireRole('ADMIN'), async (req, res) => {
+router.post('/incidents/:id/reject', requireRole('ADMIN', 'DISPATCHER'), async (req, res) => {
   const { reason } = parse(z.object({ reason: z.string().trim().min(3).max(300) }), req.body);
   const inc = await mustGetIncident(req.params.id);
   if (!['REPORTED', 'VERIFIED'].includes(inc.status)) throw new HttpError(400, 'Cannot reject at this stage');
@@ -169,8 +220,9 @@ router.post('/incidents/:id/assign', requireRole('ADMIN', 'DISPATCHER'), async (
 });
 
 router.post('/incidents/:id/status', requireRole('RESPONDER', 'ADMIN'), async (req, res) => {
-  const { status, note } = parse(z.object({ status: z.enum(['ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED']), note: z.string().trim().max(500).optional() }), req.body);
+  const { status, note, expectedStatus } = parse(z.object({ status: z.enum(['ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED']), note: z.string().trim().max(500).optional(), expectedStatus: z.enum(FLOW).optional() }), req.body);
   const inc = await visible(req, req.params.id);
+  if (expectedStatus && inc.status !== expectedStatus) throw new HttpError(409, 'This incident changed while you were offline. Refresh it before updating again.');
   if (FLOW.indexOf(status) !== FLOW.indexOf(inc.status) + 1 || FLOW.indexOf(inc.status) < FLOW.indexOf('ASSIGNED'))
     throw new HttpError(400, `Cannot move from ${inc.status} to ${status}`);
   await moveTo(inc, status, req.user, note || null);

@@ -28,3 +28,9 @@ services:
         sync: false
       - key: GOOGLE_SCRIPT_SECRET
         sync: false
+      - key: MAIL_PROVIDER
+        value: smtp
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false

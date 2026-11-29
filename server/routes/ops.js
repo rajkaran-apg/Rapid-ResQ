@@ -2,12 +2,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'node:crypto';
-import { q } from '../db.js';
+import { q, isMemoryDatabase } from '../db.js';
 import { HttpError, parse, uid } from '../http.js';
 import { authenticate, requireRole, hashPassword } from '../auth.js';
 import { audit } from '../audit.js';
 import { broadcastTeams } from '../services/incidents.js';
 import { sendInvite } from './auth.js';
+import { disconnectUser } from '../sessions.js';
 
 const router = Router();
 router.use(authenticate);
@@ -73,7 +74,10 @@ router.patch('/admin/users/:id', requireRole('ADMIN'), async (req, res) => {
   const role = b.role ?? u.role;
   const teamId = role === 'RESPONDER' ? (b.teamId !== undefined ? b.teamId : u.teamId) : null;
   if (role === 'RESPONDER' && !teamId) throw new HttpError(400, 'Responders must belong to a team');
-  await q('update users set role=$2, team_id=$3, active=$4 where id=$1', [u.id, role, teamId, b.active ?? u.active]);
+  const active = b.active ?? u.active;
+  const securityChanged = role !== u.role || teamId !== u.teamId || active !== u.active;
+  await q('update users set role=$2, team_id=$3, active=$4, token_version=token_version+$5 where id=$1', [u.id, role, teamId, active, securityChanged ? 1 : 0]);
+  if (securityChanged) disconnectUser(u.id);
   await audit(req.user, 'Updated user', { detail: `${u.email}: role=${role}, team=${teamId || '-'}, active=${b.active ?? u.active}`, ip: req.ip });
   res.json({ ok: true });
 });
@@ -102,8 +106,7 @@ router.get('/notifications', async (req, res) => {
 });
 
 // ---------- analytics ----------
-router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (req, res) => {
-  const days = Math.min(Number(req.query.days) || 14, 90);
+async function legacyAnalytics(days) {
   const rows = await q('select id,type,severity,status,team_id,created_at,en_route_at,on_site_at,resolved_at,rating from incidents');
   const teams = await q('select id,name from teams');
   const mins = (a, b) => (a && b ? (new Date(b) - new Date(a)) / 60000 : null);
@@ -119,7 +122,7 @@ router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (re
     const inDay = t => t && new Date(t) >= day && new Date(t) < next;
     daily.push({ date: day.toISOString().slice(5, 10), reported: rows.filter(r => inDay(r.createdAt)).length, resolved: rows.filter(r => inDay(r.resolvedAt)).length });
   }
-  res.json({
+  return {
     kpis: {
       total: rows.length,
       active: rows.filter(r => !closed(r)).length,
@@ -139,6 +142,78 @@ router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (re
       const mine = rows.filter(r => r.teamId === t.id), done = mine.filter(r => r.status === 'RESOLVED');
       return { id: t.id, name: t.name, handled: mine.length, resolved: done.length, avgResponseMin: avg(done.map(r => mins(r.createdAt, r.onSiteAt))), avgRating: avg(done.map(r => r.rating)) };
     })
+  };
+}
+
+const TYPES = ['Accident', 'Fire', 'Medical Emergency', 'Infrastructure Failure', 'Other'];
+const SEVERITIES = ['Critical', 'High', 'Medium', 'Low'];
+const STATUSES = ['REPORTED', 'VERIFIED', 'ASSIGNED', 'ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED', 'REJECTED'];
+const asCount = value => Number(value || 0);
+const asMinutes = value => value == null ? null : +Number(value).toFixed(1);
+
+router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (req, res) => {
+  const requestedDays = Number(req.query.days ?? 14);
+  const days = Number.isFinite(requestedDays) ? Math.max(1, Math.min(Math.trunc(requestedDays), 90)) : 14;
+
+  // pg-mem does not implement PostgreSQL's series/date functions; keep the small local/test fallback.
+  if (isMemoryDatabase()) return res.json(await legacyAnalytics(days));
+
+  const [kpi] = await q(`select
+    count(*) as total,
+    coalesce(sum(case when status not in ('RESOLVED','REJECTED') then 1 else 0 end),0) as active,
+    coalesce(sum(case when status not in ('RESOLVED','REJECTED') and severity='Critical' then 1 else 0 end),0) as critical_active,
+    coalesce(sum(case when status='REPORTED' then 1 else 0 end),0) as pending_review,
+    coalesce(sum(case when status='RESOLVED' then 1 else 0 end),0) as resolved,
+    avg(extract(epoch from (on_site_at-created_at))/60) filter (where on_site_at is not null) as avg_response_min,
+    avg(extract(epoch from (resolved_at-created_at))/60) filter (where resolved_at is not null) as avg_resolution_min,
+    avg(rating) as avg_rating
+    from incidents`);
+
+  const [byType, bySeverity, byStatus, dailyRows, teams] = await Promise.all([
+    q('select type, count(*) as value from incidents group by type'),
+    q('select severity, count(*) as value from incidents where severity is not null group by severity'),
+    q('select status, count(*) as value from incidents group by status'),
+    q(`with days as (
+        select generate_series(current_date - ($1::int - 1), current_date, interval '1 day')::date as day
+      ), reported as (
+        select created_at::date as day, count(*) as n from incidents
+        where created_at >= current_date - ($1::int - 1) group by created_at::date
+      ), resolved as (
+        select resolved_at::date as day, count(*) as n from incidents
+        where resolved_at is not null and resolved_at >= current_date - ($1::int - 1) group by resolved_at::date
+      )
+      select to_char(days.day, 'MM-DD') as date,
+        coalesce(reported.n, 0) as reported, coalesce(resolved.n, 0) as resolved
+      from days left join reported using (day) left join resolved using (day) order by days.day`, [days]),
+    q(`select t.id, t.name, count(i.id) as handled,
+        coalesce(sum(case when i.status='RESOLVED' then 1 else 0 end),0) as resolved,
+        avg(extract(epoch from (i.on_site_at-i.created_at))/60) filter (where i.status='RESOLVED' and i.on_site_at is not null) as avg_response_min,
+        avg(i.rating) filter (where i.status='RESOLVED') as avg_rating
+      from teams t left join incidents i on i.team_id=t.id group by t.id,t.name order by t.name`)
+  ]);
+
+  const values = (rows, key, names) => names.map(name => ({ name, value: asCount(rows.find(row => row[key] === name)?.value) }));
+  const total = asCount(kpi.total), resolved = asCount(kpi.resolved);
+  res.json({
+    kpis: {
+      total,
+      active: asCount(kpi.active),
+      criticalActive: asCount(kpi.criticalActive),
+      pendingReview: asCount(kpi.pendingReview),
+      resolved,
+      resolutionRate: total ? Math.round((resolved / total) * 100) : 0,
+      avgResponseMin: asMinutes(kpi.avgResponseMin),
+      avgResolutionMin: asMinutes(kpi.avgResolutionMin),
+      avgRating: asMinutes(kpi.avgRating)
+    },
+    byType: values(byType, 'type', TYPES),
+    bySeverity: values(bySeverity, 'severity', SEVERITIES),
+    byStatus: values(byStatus, 'status', STATUSES),
+    daily: dailyRows.map(row => ({ date: row.date, reported: asCount(row.reported), resolved: asCount(row.resolved) })),
+    teams: teams.map(team => ({
+      id: team.id, name: team.name, handled: asCount(team.handled), resolved: asCount(team.resolved),
+      avgResponseMin: asMinutes(team.avgResponseMin), avgRating: asMinutes(team.avgRating)
+    }))
   });
 });
 

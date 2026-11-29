@@ -10,7 +10,7 @@ export const LABEL = {
   EN_ROUTE: 'Responder en route', ON_SITE: 'Responder on site', RESOLVED: 'Incident resolved', REJECTED: 'Report rejected'
 };
 const TS = { VERIFIED: 'verified_at', ASSIGNED: 'assigned_at', ACCEPTED: 'accepted_at', EN_ROUTE: 'en_route_at', ON_SITE: 'on_site_at', RESOLVED: 'resolved_at' };
-const COLS = `id,type,severity,status,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,team_id,
+const COLS = `id,type,severity,status,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,team_id,is_sos,
   ai_type,ai_severity,ai_confidence,ai_decision,created_at,verified_at,assigned_at,accepted_at,en_route_at,on_site_at,resolved_at,rating,review`;
 export const INCIDENT_COLS = COLS;
 
@@ -33,7 +33,7 @@ export async function publicView(inc) {
   const [team] = inc.teamId ? await q('select name from teams where id=$1', [inc.teamId]) : [];
   const events = (await getEvents(inc.id)).filter(e => e.status).map(e => ({ at: e.at, status: e.status, label: e.label }));
   return {
-    id: inc.id, type: inc.type, status: inc.status, title: inc.title, address: inc.address, createdAt: inc.createdAt,
+    id: inc.id, type: inc.type, status: inc.status, title: inc.title, address: inc.address, createdAt: inc.createdAt, isSos: !!inc.isSos,
     resolvedAt: inc.resolvedAt, teamName: team?.name || null, severity: inc.severity, rating: inc.rating, events
   };
 }
