@@ -6,6 +6,7 @@ import { HttpError, parse, newIncidentId } from '../http.js';
 import { authenticate, requireRole } from '../auth.js';
 import { audit } from '../audit.js';
 import { triage } from '../ai/triage.js';
+import { geminiTriage } from '../ai/gemini.js';
 import { config } from '../config.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { assignTeam, distanceKm, rankTeams } from '../services/dispatch.js';
@@ -48,6 +49,19 @@ const reportSchema = z.object({
 const sosTokenFor = requestId => createHmac('sha256', config.jwtSecret).update(`sos:${requestId}`).digest('hex');
 const tokenHash = token => createHash('sha256').update(token).digest('hex');
 
+/** Optional, private-data-free second pass; local triage remains if Gemini is unavailable. */
+export async function enrichIncidentWithGemini(id, input) {
+  try {
+    const result = await geminiTriage(input);
+    if (!result) return;
+    const suggestedSeverity = input.isSos ? 'Critical' : result.severity;
+    const updated = await q(`update incidents set ai_type=$2, ai_severity=$3, ai_summary=$4,
+      ai_spam_score=$5, ai_recommended_unit=$6, ai_source=$7 where id=$1 and status='REPORTED' returning id`,
+    [id, result.type, suggestedSeverity, result.summary, result.spamScore, result.recommendedUnit, result.source]);
+    if (updated.length) await broadcast(id);
+  } catch (error) { console.warn('Gemini triage unavailable; keeping Naive-Bayes result:', error.message); }
+}
+
 router.post('/incidents', reportLimiter, async (req, res) => {
   const b = parse(reportSchema, req.body), sos = !!b.isSos;
   const requestId = b.clientRequestId || null;
@@ -77,8 +91,8 @@ router.post('/incidents', reportLimiter, async (req, res) => {
       .filter(candidate => candidate.distance <= 0.5).sort((a, b2) => a.distance - b2.distance)[0];
     possibleDuplicateOf = closest?.id || null;
   }
-  const inserted = await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence,is_sos,client_request_id,sos_edit_token_hash,possible_duplicate_of)
-           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+  const inserted = await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence,ai_source,ai_spam_score,is_sos,client_request_id,sos_edit_token_hash,possible_duplicate_of)
+           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'naive-bayes',null,$14,$15,$16,$17)
            on conflict(client_request_id) do nothing returning id`,
     [id, sos ? (b.type || 'Other') : b.type, title, description, address, b.lat ?? null, b.lng ?? null, reporterName, b.reporterPhone || null, b.reporterEmail || null, ai.type, sos ? 'Critical' : ai.severity, ai.confidence, sos, requestId, editToken ? tokenHash(editToken) : null, possibleDuplicateOf]);
   if (!inserted.length && requestId) {
@@ -96,6 +110,7 @@ router.post('/incidents', reportLimiter, async (req, res) => {
   if (!sos) emailReporter(inc, `RapidResQ: we received your report (${id})`, `Hello ${reporterName},\n\nYour ${b.type} report has been received and will be verified by our control room shortly.`);
   await broadcast(id, 'incident:new');
   res.status(201).json({ id, ...(sos ? { editToken } : {}) });
+  setImmediate(() => enrichIncidentWithGemini(id, { type: b.type, description, address, isSos: sos }));
 });
 
 router.get('/track/:id', trackLimiter, async (req, res) => {

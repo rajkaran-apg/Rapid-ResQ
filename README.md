@@ -22,6 +22,7 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 | Drag-and-drop dispatch | HTML5 drag-drop (desktop) + tap-to-assign (phone) |
 | Dashboards / graphs | Live KPIs, response & resolution time, resolution rate, ratings, Recharts graphs, team performance |
 | AI triage | Naive-Bayes NLP model (type + priority + confidence); admin reviews; suggestion and final decision logged |
+| Optional Gemini triage | Background second opinion with summary, recommended unit and spam score; strict enum validation; falls back to Naive Bayes |
 | Operations assistant | Authenticated local briefing with role-scoped incident and team context; no incident data is sent to an AI provider |
 | Audit integrity | SHA-256 hash chain for new audit rows; admins can verify the chain from the Audit trail |
 | Cloud deployment | Postgres (Neon/Supabase), Render single service (API + WebSocket + web), env-based secrets, HTTPS |
@@ -40,6 +41,7 @@ Pehla admin automatically ban jata hai (.env ke ADMIN_EMAIL/PASSWORD se), login 
 1. **Database** — neon.tech → new project → copy connection string → `DATABASE_URL`. Tables auto-create hote hain.
 2. **Email** — Gmail: 2-Step Verification ON → Google Account → App passwords → 16-char password.
    `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=you@gmail.com`, `SMTP_PASS=<app password>`, `SMTP_FROM=RapidResQ <you@gmail.com>`
+3. **Optional Gemini triage** — Set `GEMINI_API_KEY` and `GEMINI_MODEL` to enable the background second opinion. Both are unset by default, so no incident data is sent to Google and no Gemini API usage occurs. Requests include only incident type, description, and address text; reporter name, phone, email, GPS coordinates, and photos are excluded. Gemini usage may incur provider charges; set a quota before enabling it.
 
 ## 3. Deploy (Render)
 1. Code GitHub pe push karo (`.env` commit mat karo).
@@ -78,10 +80,12 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
 - The operations assistant is a deterministic local briefing, not a generative AI model. Its data is built on the server: dispatchers see active incidents and available teams, responders see only their own team's active incidents, and admins see aggregate counts and audit status.
 - Each account can make 20 assistant requests per 10 minutes. Queries are recorded in the audit log with the first 60 characters.
 - New audit rows are linked by SHA-256 hashes. Older unhashed records are reported as legacy. The integrity check detects edits within the stored chain; it is not an external backup or signed timestamp.
+- Gemini triage runs after the citizen receives a response. It has an 8-second timeout, validates the returned type/severity/unit against allowed values, and leaves the Naive-Bayes suggestion in place if configuration, network, or response validation fails. It never dispatches a team automatically.
 
 ## Honest limitations (viva me bata sakte ho)
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
 - The operations assistant uses fixed local summaries. A generative AI integration is not enabled in this release.
+- Optional Gemini triage sends report type, description and address text to Google when both Gemini settings are configured; keep it disabled if that transfer or provider usage is not wanted.
 - Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
 - Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
 - Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. A responder can opt in to share GPS while an incident is en route; citizens see the fresh location on the tracking page and staff see it on the live map. Sharing stops when the responder arrives or ends the incident.

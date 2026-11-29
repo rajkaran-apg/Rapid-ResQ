@@ -56,7 +56,11 @@ export default function IncidentDetail() {
 
       {canOps && i.aiSeverity && (
         <div className="card mt-3 border-purple-500/30"><div className="text-sm font-bold text-purple-300">✦ AI triage suggestion (needs human review)</div>
-          <div className="mt-1 text-sm text-slate-300">Type: <b>{i.aiType}</b> · Priority: <b>{i.aiSeverity}</b> · Confidence: {Math.round(i.aiConfidence * 100)}%</div>
+          <div className="mt-1 text-sm text-slate-300">Type: <b>{i.aiType}</b> · Priority: <b>{i.aiSeverity}</b>{i.aiSource !== 'gemini' && i.aiConfidence != null && <> · Confidence: {Math.round(i.aiConfidence * 100)}%</>}</div>
+          {i.aiSummary && <p className="mt-2 text-sm text-slate-200">{i.aiSummary}</p>}
+          {i.aiRecommendedUnit && <div className="mt-1 text-sm text-slate-300">Recommended unit: <b>{i.aiRecommendedUnit}</b></div>}
+          {i.aiSpamScore != null && <div className={`mt-1 text-sm ${i.aiSpamScore >= 70 ? 'font-semibold text-orange-300' : 'text-slate-400'}`}>{i.aiSpamScore >= 70 ? '⚠ ' : ''}Spam risk: {i.aiSpamScore}/100{i.aiSpamScore >= 70 ? ' — review carefully' : ''}</div>}
+          {i.aiSource && <div className="mt-1 text-xs text-slate-500">AI source: {i.aiSource}</div>}
           {i.aiDecision && <div className="mt-1 text-xs text-slate-400">Decision logged: {i.aiDecision === 'ACCEPTED' ? 'AI suggestion accepted' : 'AI suggestion overridden by operator'}</div>}</div>)}
 
       {canOps && i.status === 'REPORTED' && (

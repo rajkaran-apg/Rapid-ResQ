@@ -11,7 +11,8 @@ export const LABEL = {
 };
 const TS = { VERIFIED: 'verified_at', ASSIGNED: 'assigned_at', ACCEPTED: 'accepted_at', EN_ROUTE: 'en_route_at', ON_SITE: 'on_site_at', RESOLVED: 'resolved_at' };
 const COLS = `id,type,severity,status,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,team_id,is_sos,possible_duplicate_of,
-  ai_type,ai_severity,ai_confidence,ai_decision,created_at,verified_at,assigned_at,accepted_at,en_route_at,on_site_at,resolved_at,rating,review,escalation_count`;
+  ai_type,ai_severity,ai_confidence,ai_decision,ai_summary,ai_spam_score,ai_recommended_unit,ai_source,
+  created_at,verified_at,assigned_at,accepted_at,en_route_at,on_site_at,resolved_at,rating,review,escalation_count`;
 export const INCIDENT_COLS = COLS;
 
 export const getIncident = async id => (await q(`select ${COLS} from incidents where id=$1`, [id]))[0];
