@@ -13,10 +13,23 @@ import { disconnectUser } from '../sessions.js';
 const router = Router();
 router.use(authenticate);
 const ROLES = ['ADMIN', 'DISPATCHER', 'RESPONDER', 'VIEWER'];
+const TEAM_UNITS = ['Medical EMS', 'Fire & Hazmat', 'Traffic & Rescue', 'Security Response', 'General'];
+
+router.get('/admin/settings', requireRole('ADMIN', 'DISPATCHER'), async (_req, res) => {
+  const [setting] = await q("select value from system_settings where key='auto_dispatch'");
+  res.json({ autoDispatch: setting?.value === 'true' });
+});
+
+router.patch('/admin/settings', requireRole('ADMIN', 'DISPATCHER'), async (req, res) => {
+  const { autoDispatch } = parse(z.object({ autoDispatch: z.boolean() }), req.body);
+  await q("insert into system_settings(key,value) values('auto_dispatch',$1) on conflict(key) do update set value=excluded.value", [String(autoDispatch)]);
+  await audit(req.user, 'Updated dispatch setting', { detail: `Auto-dispatch ${autoDispatch ? 'enabled' : 'disabled'}`, ip: req.ip });
+  res.json({ autoDispatch });
+});
 
 // ---------- teams ----------
 router.get('/teams', async (_req, res) => {
-  const teams = await q('select id,name,base,status from teams order by name');
+  const teams = await q('select id,name,base,status,unit_type,base_lat,base_lng from teams order by name');
   const active = await q("select team_id, count(*) as n from incidents where team_id is not null and status not in ('RESOLVED','REJECTED') group by team_id");
   const members = await q("select team_id, count(*) as n from users where role='RESPONDER' and active=true and team_id is not null group by team_id");
   const by = (rows, id) => Number(rows.find(r => r.teamId === id)?.n || 0);
@@ -24,13 +37,27 @@ router.get('/teams', async (_req, res) => {
 });
 
 router.post('/admin/teams', requireRole('ADMIN'), async (req, res) => {
-  const b = parse(z.object({ name: z.string().trim().min(2).max(60), base: z.string().trim().max(120).optional() }), req.body);
+  const b = parse(z.object({ name: z.string().trim().min(2).max(60), base: z.string().trim().max(120).optional(), unitType: z.enum(TEAM_UNITS).default('General'), baseLat: z.number().min(-90).max(90).optional(), baseLng: z.number().min(-180).max(180).optional() }).refine(v => (v.baseLat == null) === (v.baseLng == null), { path: ['baseLat'], message: 'Set both base coordinates or leave both blank' }), req.body);
   if ((await q('select id from teams where lower(name)=lower($1)', [b.name])).length) throw new HttpError(409, 'Team name already exists');
   const id = uid();
-  await q('insert into teams(id,name,base) values($1,$2,$3)', [id, b.name, b.base || null]);
+  await q('insert into teams(id,name,base,unit_type,base_lat,base_lng) values($1,$2,$3,$4,$5,$6)', [id, b.name, b.base || null, b.unitType, b.baseLat ?? null, b.baseLng ?? null]);
   await audit(req.user, 'Created team', { detail: b.name, ip: req.ip });
   await broadcastTeams();
   res.status(201).json({ id });
+});
+
+router.patch('/admin/teams/:id', requireRole('ADMIN'), async (req, res) => {
+  const b = parse(z.object({ unitType: z.enum(TEAM_UNITS).optional(), baseLat: z.number().min(-90).max(90).nullable().optional(), baseLng: z.number().min(-180).max(180).nullable().optional() }), req.body);
+  const [team] = await q('select id,name,unit_type,base_lat,base_lng from teams where id=$1', [req.params.id]);
+  if (!team) throw new HttpError(404, 'Team not found');
+  const baseLat = b.baseLat === undefined ? team.baseLat : b.baseLat;
+  const baseLng = b.baseLng === undefined ? team.baseLng : b.baseLng;
+  if ((baseLat == null) !== (baseLng == null)) throw new HttpError(400, 'Set both base coordinates or clear both');
+  const unitType = b.unitType || team.unitType;
+  await q('update teams set unit_type=$2,base_lat=$3,base_lng=$4 where id=$1', [team.id, unitType, baseLat, baseLng]);
+  await audit(req.user, 'Updated team routing profile', { detail: `${team.name}: ${unitType}, ${baseLat ?? 'no'} ${baseLng ?? 'base coordinates'}`, ip: req.ip });
+  await broadcastTeams();
+  res.json({ ok: true });
 });
 
 // Responders can mark their own team AVAILABLE / OFFLINE (not while on an incident)
@@ -107,7 +134,7 @@ router.get('/notifications', async (req, res) => {
 
 // ---------- analytics ----------
 async function legacyAnalytics(days) {
-  const rows = await q('select id,type,severity,status,team_id,created_at,en_route_at,on_site_at,resolved_at,rating from incidents');
+  const rows = await q('select id,type,severity,status,team_id,created_at,en_route_at,on_site_at,resolved_at,rating,escalation_count from incidents');
   const teams = await q('select id,name from teams');
   const mins = (a, b) => (a && b ? (new Date(b) - new Date(a)) / 60000 : null);
   const avg = arr => { const v = arr.filter(x => x != null); return v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) : null; };
@@ -128,6 +155,7 @@ async function legacyAnalytics(days) {
       active: rows.filter(r => !closed(r)).length,
       criticalActive: rows.filter(r => !closed(r) && r.severity === 'Critical').length,
       pendingReview: rows.filter(r => r.status === 'REPORTED').length,
+      escalations: rows.reduce((sum, row) => sum + Number(row.escalationCount || 0), 0),
       resolved: resolved.length,
       resolutionRate: rows.length ? Math.round((resolved.length / rows.length) * 100) : 0,
       avgResponseMin: avg(resolved.concat(rows.filter(r => r.onSiteAt && r.status !== 'RESOLVED')).map(r => mins(r.createdAt, r.onSiteAt))),
@@ -163,6 +191,7 @@ router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (re
     coalesce(sum(case when status not in ('RESOLVED','REJECTED') then 1 else 0 end),0) as active,
     coalesce(sum(case when status not in ('RESOLVED','REJECTED') and severity='Critical' then 1 else 0 end),0) as critical_active,
     coalesce(sum(case when status='REPORTED' then 1 else 0 end),0) as pending_review,
+    coalesce(sum(escalation_count),0) as escalations,
     coalesce(sum(case when status='RESOLVED' then 1 else 0 end),0) as resolved,
     avg(extract(epoch from (on_site_at-created_at))/60) filter (where on_site_at is not null) as avg_response_min,
     avg(extract(epoch from (resolved_at-created_at))/60) filter (where resolved_at is not null) as avg_resolution_min,
@@ -200,6 +229,7 @@ router.get('/analytics', requireRole('ADMIN', 'DISPATCHER', 'VIEWER'), async (re
       active: asCount(kpi.active),
       criticalActive: asCount(kpi.criticalActive),
       pendingReview: asCount(kpi.pendingReview),
+      escalations: asCount(kpi.escalations),
       resolved,
       resolutionRate: total ? Math.round((resolved / total) * 100) : 0,
       avgResponseMin: asMinutes(kpi.avgResponseMin),

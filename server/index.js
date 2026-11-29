@@ -5,6 +5,7 @@ import { createApp } from './app.js';
 import { initRealtime } from './realtime.js';
 import { hashPassword } from './auth.js';
 import { uid } from './http.js';
+import { startEscalationWorker } from './escalation.js';
 
 await initDb();
 
@@ -20,4 +21,5 @@ if (Number(n) === 0) {
 
 const server = http.createServer(createApp());
 initRealtime(server);
+startEscalationWorker();
 server.listen(config.port, () => console.log(`RapidResQ API + realtime listening on :${config.port} (${config.env})`));

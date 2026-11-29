@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   Activity, AlertTriangle, ClipboardCheck, CheckCircle2, Timer, Clock3,
-  Star, FileText, ArrowUpRight, Filter, Users, Radio
+  Star, FileText, ArrowUpRight, Filter, Users, Radio, RefreshCw
 } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { api, qs } from '../lib/api.js';
@@ -54,6 +54,7 @@ export default function Dashboard() {
         <Kpi label="Active incidents" value={k?.active} sub="Tap to view active incidents" tone="orange" icon={Activity} onClick={() => drill({ status: 'active' })} />
         <Kpi label="Critical" value={k?.criticalActive} sub="High-priority response needed" tone="red" icon={AlertTriangle} onClick={() => drill({ status: 'active', severity: 'Critical' })} />
         <Kpi label="Needs review" value={k?.pendingReview} sub="Awaiting verification" tone="amber" icon={ClipboardCheck} onClick={() => drill({ status: 'REPORTED' })} />
+        <Kpi label="Escalations" value={k?.escalations} sub="Teams that did not acknowledge in time" tone="orange" icon={RefreshCw} />
         <Kpi label="Resolved" value={k?.resolved} sub={k ? k.resolutionRate + '% resolution rate' : 'All-time outcomes'} tone="green" icon={CheckCircle2} onClick={() => drill({ status: 'RESOLVED' })} />
         <Kpi label="Avg response" value={k?.avgResponseMin != null ? k.avgResponseMin + ' min' : '—'} sub="Report to responder on site" tone="blue" icon={Timer} />
         <Kpi label="Avg resolution" value={k?.avgResolutionMin != null ? k.avgResolutionMin + ' min' : '—'} sub="Report to incident resolved" tone="violet" icon={Clock3} />

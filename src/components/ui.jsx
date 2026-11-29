@@ -43,6 +43,7 @@ export function IncidentCard({ i, draggable, onDragStart, selected, onClick, to 
           <div className="font-mono text-xs text-slate-400">{i.id}</div>
           <div className="mt-0.5 font-semibold">{TYPE_ICON[i.type]} {i.type}</div>
             {i.isSos && <div className="mt-1 inline-flex rounded-full bg-red-600/20 px-2 py-0.5 text-[11px] font-extrabold tracking-wide text-red-300">SOS · PRIORITY QUEUE</div>}
+            {Number(i.escalationCount) > 0 && <div className="mt-1 inline-flex rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">Escalated {i.escalationCount}×</div>}
         </div>
         <div className="flex flex-col items-end gap-1"><SeverityBadge s={i.severity} /><StatusBadge s={i.status} /></div>
       </div>

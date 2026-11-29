@@ -9,6 +9,7 @@ import { initRealtime } from '../realtime.js';
 import { hashPassword } from '../auth.js';
 import { outbox, sendViaBrevo } from '../mailer.js';
 import { uid } from '../http.js';
+import { runEscalationSweep } from '../escalation.js';
 
 let app, server, realtime, realtimeUrl; const tokens = {}; let team1, team2, incId;
 const lastCode = to => { const m = [...outbox].reverse().find(o => o.to === to); return m.text.match(/\d{6}/)[0]; };
@@ -109,6 +110,80 @@ test('citizen reports an incident (validation + AI triage + email)', async () =>
   assert.equal(row.aiType, 'Fire'); assert.ok(row.aiConfidence > 0);
   const pub = await request(app).get('/api/track/' + incId);
   assert.equal(pub.status, 200); assert.equal(pub.body.reporterPhone, undefined);
+  const nearby = await request(app).post('/api/incidents').send({
+    type: 'Fire', description: 'Smoke visible from the adjacent building and people need help', address: 'Nearby lane, Indore',
+    lat: 22.751, lng: 75.891, reporterName: 'Nearby witness', reporterPhone: '9876543212'
+  });
+  assert.equal(nearby.status, 201);
+  const duplicate = (await request(app).get('/api/incidents').set(as(tokens.disp))).body.items.find(item => item.id === nearby.body.id);
+  assert.equal(duplicate.possibleDuplicateOf, incId);
+});
+
+test('recommended teams rank unit match before distance and exclude unavailable teams', async () => {
+  await q("update teams set unit_type='Fire & Hazmat',base_lat=22.76,base_lng=75.89,status='AVAILABLE' where id=$1", [team1]);
+  await q("update teams set unit_type='General',base_lat=22.751,base_lng=75.891,status='AVAILABLE' where id=$1", [team2]);
+  const busyTeam = uid();
+  await q("insert into teams(id,name,base,status,unit_type,base_lat,base_lng) values($1,'Busy Fire Unit','Test base','BUSY','Fire & Hazmat',22.75,75.89)", [busyTeam]);
+  const response = await request(app).get(`/api/incidents/${incId}/recommended-teams`).set(as(tokens.disp));
+  assert.equal(response.status, 200);
+  assert.equal(response.body.recommendedUnit, 'Fire & Hazmat');
+  assert.equal(response.body.teams.length, 2);
+  assert.equal(response.body.teams[0].id, team1); // Matching unit sorts before the closer general unit.
+  assert.equal(response.body.teams[0].recommended, true);
+  assert.ok(response.body.teams[0].distanceKm > response.body.teams[1].distanceKm);
+  assert.ok(response.body.teams.every(team => team.id !== busyTeam));
+  assert.equal((await request(app).get(`/api/incidents/${incId}/recommended-teams`).set(as(tokens.r1))).status, 403);
+});
+
+test('auto-dispatch runs only after verification and concurrent incidents claim distinct teams', async () => {
+  const reports = await Promise.all([1, 2].map(n => request(app).post('/api/incidents').send({
+    type: 'Fire', description: `Concurrent dispatch test report ${n} needs a fire response`, address: 'Vijay Nagar, Indore', lat: 22.75, lng: 75.89,
+    reporterName: `Dispatch test ${n}`, reporterPhone: `987654321${n}`
+  })));
+  assert.ok(reports.every(response => response.status === 201));
+  const before = (await request(app).get(`/api/incidents/${reports[0].body.id}`).set(as(tokens.admin))).body.incident;
+  assert.equal(before.status, 'REPORTED');
+  const toggle = await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: true });
+  assert.equal(toggle.status, 200);
+  const verified = await Promise.all(reports.map(report => request(app).post(`/api/incidents/${report.body.id}/verify`).set(as(tokens.disp)).send({ severity: 'High' })));
+  assert.ok(verified.every(response => response.status === 200));
+  const assigned = await Promise.all(reports.map(report => request(app).get(`/api/incidents/${report.body.id}`).set(as(tokens.admin))));
+  const incidentRows = assigned.map(response => response.body.incident);
+  assert.ok(incidentRows.every(row => row.status === 'ASSIGNED'));
+  assert.notEqual(incidentRows[0].teamId, incidentRows[1].teamId);
+  await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: false });
+  await q("update incidents set status='REJECTED',team_id=null,assigned_at=null where id in ($1,$2)", reports.map(report => report.body.id));
+  await q("update teams set status='AVAILABLE' where id in ($1,$2)", [team1, team2]);
+});
+
+test('unacknowledged assignments escalate once and auto-dispatch avoids the tried team', async () => {
+  await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: false });
+  const report = await request(app).post('/api/incidents').send({ type: 'Fire', description: 'Fire report to verify escalation and team release', address: 'Vijay Nagar, Indore', lat: 22.75, lng: 75.89, reporterName: 'Escalation test', reporterPhone: '9876543214' });
+  assert.equal(report.status, 201);
+  const id = report.body.id;
+  assert.equal((await request(app).post(`/api/incidents/${id}/verify`).set(as(tokens.disp)).send({ severity: 'High' })).status, 200);
+  assert.equal((await request(app).post(`/api/incidents/${id}/assign`).set(as(tokens.disp)).send({ teamId: team1 })).status, 200);
+  await q('update incidents set assigned_at=$2 where id=$1', [id, new Date(Date.now() - 5000)]);
+  assert.equal(await runEscalationSweep(1), 1);
+  const requeued = (await request(app).get(`/api/incidents/${id}`).set(as(tokens.admin))).body.incident;
+  assert.equal(requeued.status, 'VERIFIED'); assert.equal(requeued.teamId, null); assert.equal(requeued.escalationCount, 1);
+  assert.equal((await q('select status from teams where id=$1', [team1]))[0].status, 'AVAILABLE');
+  assert.equal(await runEscalationSweep(1), 0);
+  await q("update incidents set status='REJECTED' where id=$1", [id]);
+
+  await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: false });
+  const retry = await request(app).post('/api/incidents').send({ type: 'Fire', description: 'Another fire incident to test tried-team exclusion', address: 'Vijay Nagar, Indore', lat: 22.75, lng: 75.89, reporterName: 'Escalation retry test', reporterPhone: '9876543215' });
+  assert.equal(retry.status, 201);
+  assert.equal((await request(app).post(`/api/incidents/${retry.body.id}/verify`).set(as(tokens.disp)).send({ severity: 'High' })).status, 200);
+  assert.equal((await request(app).post(`/api/incidents/${retry.body.id}/assign`).set(as(tokens.disp)).send({ teamId: team1 })).status, 200);
+  await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: true });
+  await q('update incidents set assigned_at=$2 where id=$1', [retry.body.id, new Date(Date.now() - 5000)]);
+  assert.equal(await runEscalationSweep(1), 1);
+  const redirected = (await request(app).get(`/api/incidents/${retry.body.id}`).set(as(tokens.admin))).body.incident;
+  assert.equal(redirected.status, 'ASSIGNED'); assert.equal(redirected.teamId, team2); assert.equal(redirected.escalationCount, 1);
+  await q("update incidents set status='REJECTED',team_id=null,assigned_at=null where id=$1", [retry.body.id]);
+  await q("update teams set status='AVAILABLE' where id in ($1,$2)", [team1, team2]);
+  await request(app).patch('/api/admin/settings').set(as(tokens.admin)).send({ autoDispatch: false });
 });
 
 test('one-tap SOS is idempotent, token-protected, and ordered as an emergency', async () => {
@@ -185,7 +260,7 @@ test('audit trail captures priority + AI decision; filters and analytics work', 
   const f = await request(app).get('/api/incidents?status=RESOLVED&type=Fire&severity=Critical&location=vijay').set(as(tokens.admin));
   assert.equal(f.body.total, 1);
   const none = await request(app).get('/api/incidents?status=active').set(as(tokens.admin));
-  assert.equal(none.body.total, 1); // the unverified SOS remains active and visible
+  assert.equal(none.body.total, 2); // the unverified SOS and nearby possible duplicate remain visible
   const an = await request(app).get('/api/analytics').set(as(tokens.view));
   assert.equal(an.body.kpis.resolved, 1); assert.equal(an.body.kpis.avgRating, 5); assert.equal(an.body.daily.length, 14);
   assert.equal((await request(app).get('/api/analytics?days=7').set(as(tokens.view))).body.daily.length, 7);

@@ -18,6 +18,8 @@ services:
           name: rapidresq
           type: web
           envVarKey: RENDER_EXTERNAL_URL
+      - key: ESCALATION_SECONDS
+        value: "180"
       - key: ADMIN_NAME
         sync: false
       - key: ADMIN_EMAIL

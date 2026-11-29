@@ -10,6 +10,9 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 | Citizen report + tracking | Public form (GPS / map pin / photo), unguessable ID `RR-XXXXXXXX`, live tracking page, review after resolve; retry-safe request IDs prevent duplicate reports |
 | One-tap SOS | Shares current or last known GPS location, appears first in dispatch, and lets the sender add details using a private edit token |
 | Offline recovery | Reports and responder status changes queue on the device only after network failures; they sync in order when connectivity returns, with a local reference until a real tracking ID exists |
+| Smart dispatch | Recommends available teams by incident type and configured base distance; optional auto-dispatch runs only after human verification |
+| Dispatch escalation | An unacknowledged assignment returns to the queue after `ESCALATION_SECONDS`; when auto-dispatch is on, the system tries a team that has not already been used for that incident |
+| Duplicate warning | Same-type reports within 500 m and 120 minutes are linked for dispatcher review; reports are never auto-rejected |
 | Verify → Assign → Respond → Resolve | Server-side state machine; invalid jumps rejected; team double-booking impossible (atomic claim) |
 | Real-time updates | Socket.IO with JWT auth; rooms per role/team/incident; dashboards, dispatch, tracking update without refresh |
 | MFA + email | Password → 6-digit email OTP (HMAC-hashed, 10 min, 5 tries); email verification; password reset; SMTP, Brevo HTTPS, and the configured mail script provider |
@@ -40,6 +43,7 @@ Pehla admin automatically ban jata hai (.env ke ADMIN_EMAIL/PASSWORD se), login 
 1. Code GitHub pe push karo (`.env` commit mat karo).
 2. Render → New → Blueprint (render.yaml) ya Web Service: build `npm install && npm run build`, start `npm start`.
 3. Env vars: `DATABASE_URL`, `ADMIN_*`, `SMTP_*`, `CLIENT_URL=https://<your-app>.onrender.com`. (`JWT_SECRET` auto-generate.)
+   `ESCALATION_SECONDS` defaults to 60 locally; Render Blueprint uses 180 seconds. For real operations, use 180–300 seconds.
 4. Open `https://<your-app>.onrender.com` — web app live. Free plan idle pe sleep hota hai: demo se 1 min pehle URL khol lo.
 
 ## 4. Android app (APK)
@@ -56,7 +60,7 @@ Prerequisite: Android Studio + Node 18+.
 Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me app URL kholo → "Add to Home screen".)
 
 ## 5. Teacher demo flow
-1. Admin login (OTP email aayega) → Users & teams: 2 teams banao, ek Dispatcher aur ek Responder invite karo (email me code → "Forgot password" se password set).
+1. Admin login (OTP email aayega) → Users & teams: 2 teams banao, unka response unit aur base coordinates set karo, ek Dispatcher aur ek Responder invite karo (email me code → "Forgot password" se password set). Auto-dispatch defaults to Off.
 2. Phone 1 (citizen): Report → GPS + photo → tracking ID.
 3. Admin: incident kholo → AI suggestion dikhao → priority set karke Verify.
 4. Dispatcher: Dispatch board → drag/tap se team assign (responder ko email + live alert).
@@ -72,5 +76,6 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
 - Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
 - Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
+- Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. Live responder GPS tracking is a separate future phase.
 - Push notifications aur live GPS team tracking slide ke "Future Enhancements" me hain; abhi in-app live alerts + email hain.
 - Render free plan sleep karta hai; Gmail SMTP daily limit hai.

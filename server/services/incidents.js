@@ -10,8 +10,8 @@ export const LABEL = {
   EN_ROUTE: 'Responder en route', ON_SITE: 'Responder on site', RESOLVED: 'Incident resolved', REJECTED: 'Report rejected'
 };
 const TS = { VERIFIED: 'verified_at', ASSIGNED: 'assigned_at', ACCEPTED: 'accepted_at', EN_ROUTE: 'en_route_at', ON_SITE: 'on_site_at', RESOLVED: 'resolved_at' };
-const COLS = `id,type,severity,status,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,team_id,is_sos,
-  ai_type,ai_severity,ai_confidence,ai_decision,created_at,verified_at,assigned_at,accepted_at,en_route_at,on_site_at,resolved_at,rating,review`;
+const COLS = `id,type,severity,status,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,team_id,is_sos,possible_duplicate_of,
+  ai_type,ai_severity,ai_confidence,ai_decision,created_at,verified_at,assigned_at,accepted_at,en_route_at,on_site_at,resolved_at,rating,review,escalation_count`;
 export const INCIDENT_COLS = COLS;
 
 export const getIncident = async id => (await q(`select ${COLS} from incidents where id=$1`, [id]))[0];
@@ -49,7 +49,7 @@ export async function broadcast(id, event = 'incident:update') {
   emit('track:' + inc.id, 'track:update', await publicView(inc));
 }
 export const broadcastTeams = async () => {
-  const teams = await q('select id,name,base,status from teams order by name');
+  const teams = await q('select id,name,base,status,unit_type,base_lat,base_lng,last_lat,last_lng,last_seen_at from teams order by name');
   for (const r of ['ADMIN', 'DISPATCHER', 'VIEWER', 'RESPONDER']) emit('role:' + r, 'team:update', teams);
 };
 

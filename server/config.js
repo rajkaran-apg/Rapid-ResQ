@@ -11,6 +11,7 @@ if (env === 'production' && (!e.JWT_SECRET || e.JWT_SECRET.length < 32)) {
 export const config = {
   env,
   port: Number(e.PORT) || 4000,
+  escalationSeconds: Number(e.ESCALATION_SECONDS) || 60,
   jwtSecret: e.JWT_SECRET || crypto.randomBytes(32).toString('hex'),
   databaseUrl: e.DATABASE_URL || '',
   testDatabaseUrl: e.TEST_DATABASE_URL || '',

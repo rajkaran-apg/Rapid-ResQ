@@ -8,9 +8,10 @@ import { audit } from '../audit.js';
 import { triage } from '../ai/triage.js';
 import { config } from '../config.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { assignTeam, distanceKm, rankTeams } from '../services/dispatch.js';
 import {
   INCIDENT_COLS, FLOW, LABEL, getEvents, mustGetIncident, staffView, publicView, broadcast, broadcastTeams,
-  addEvent, notify, moveTo, emailReporter, emailTeam
+  addEvent, notify, moveTo, emailReporter
 } from '../services/incidents.js';
 
 export const TYPES = ['Accident', 'Fire', 'Medical Emergency', 'Infrastructure Failure', 'Other'];
@@ -64,10 +65,22 @@ router.post('/incidents', reportLimiter, async (req, res) => {
   const ai = triage(description);
   const title = description.length > 70 ? description.slice(0, 67) + '…' : description;
   const editToken = sos ? sosTokenFor(requestId || id) : null;
-  const inserted = await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence,is_sos,client_request_id,sos_edit_token_hash)
-           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+  let possibleDuplicateOf = null;
+  if (!sos && b.lat != null && b.lng != null) {
+    const latRadius = 500 / 111_320;
+    const lngRadius = Math.min(180, 500 / (111_320 * Math.max(0.01, Math.cos(b.lat * Math.PI / 180))));
+    const candidates = await q(`select id,lat,lng from incidents
+      where type=$1 and status <> 'RESOLVED' and status <> 'REJECTED' and created_at >= $2
+        and lat between $3 and $4 and lng between $5 and $6`,
+    [b.type, new Date(Date.now() - 120 * 60 * 1000), b.lat - latRadius, b.lat + latRadius, b.lng - lngRadius, b.lng + lngRadius]);
+    const closest = candidates.map(candidate => ({ id: candidate.id, distance: distanceKm(b.lat, b.lng, candidate.lat, candidate.lng) }))
+      .filter(candidate => candidate.distance <= 0.5).sort((a, b2) => a.distance - b2.distance)[0];
+    possibleDuplicateOf = closest?.id || null;
+  }
+  const inserted = await q(`insert into incidents(id,type,title,description,address,lat,lng,reporter_name,reporter_phone,reporter_email,ai_type,ai_severity,ai_confidence,is_sos,client_request_id,sos_edit_token_hash,possible_duplicate_of)
+           values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
            on conflict(client_request_id) do nothing returning id`,
-    [id, sos ? (b.type || 'Other') : b.type, title, description, address, b.lat ?? null, b.lng ?? null, reporterName, b.reporterPhone || null, b.reporterEmail || null, ai.type, sos ? 'Critical' : ai.severity, ai.confidence, sos, requestId, editToken ? tokenHash(editToken) : null]);
+    [id, sos ? (b.type || 'Other') : b.type, title, description, address, b.lat ?? null, b.lng ?? null, reporterName, b.reporterPhone || null, b.reporterEmail || null, ai.type, sos ? 'Critical' : ai.severity, ai.confidence, sos, requestId, editToken ? tokenHash(editToken) : null, possibleDuplicateOf]);
   if (!inserted.length && requestId) {
     const [existing] = await q('select id,is_sos from incidents where client_request_id=$1', [requestId]);
     if (!existing || !!existing.isSos !== sos) throw new HttpError(409, 'This report reference was already used. Please start a new report.');
@@ -121,6 +134,13 @@ router.post('/track/:id/review', trackLimiter, async (req, res) => {
 // ---------------- STAFF ----------------
 router.use(authenticate);
 
+router.get('/incidents/:id/recommended-teams', requireRole('ADMIN', 'DISPATCHER'), async (req, res) => {
+  const inc = await mustGetIncident(req.params.id);
+  const ranked = await rankTeams(inc);
+  await audit(req.user, 'Viewed recommended response teams', { incidentId: inc.id, detail: `Recommended unit: ${ranked.recommendedUnit}`, ip: req.ip });
+  res.json(ranked);
+});
+
 router.get('/incidents', async (req, res) => {
   const u = req.user, f = req.query;
   const where = [], params = [];
@@ -166,7 +186,23 @@ router.post('/incidents/:id/verify', requireRole('ADMIN', 'DISPATCHER'), async (
   await q('update incidents set severity=$2, type=$3, ai_decision=$4 where id=$1', [inc.id, b.severity, b.type || inc.type, decision]);
   await moveTo(inc, 'VERIFIED', req.user);
   await audit(req.user, 'Verified incident', { incidentId: inc.id, detail: `AI suggested ${inc.aiSeverity} (${Math.round(inc.aiConfidence * 100)}%); final priority ${b.severity} → ${decision}`, ip: req.ip });
-  await notify('ops', 'Incident verified', `${inc.id} — ${b.severity} priority, ready for dispatch`, 'info', inc.id);
+  const [autoSetting] = await q("select value from system_settings where key='auto_dispatch'");
+  let autoAssigned = false;
+  const verifiedIncident = { ...inc, type: b.type || inc.type, severity: b.severity, status: 'VERIFIED' };
+  if (autoSetting?.value === 'true' && inc.lat != null && inc.lng != null) {
+    const attempts = await q('select team_id from incident_dispatch_attempts where incident_id=$1', [inc.id]);
+    const ranked = await rankTeams(verifiedIncident, attempts.map(a => a.teamId));
+    for (const team of ranked.teams.filter(candidate => candidate.distanceKm != null)) {
+      try {
+        await assignTeam(verifiedIncident, team.id, { id: null, name: 'System', role: 'SYSTEM' }, { ip: req.ip, automatic: true, distance: team.distanceKm });
+        autoAssigned = true;
+        break;
+      } catch (error) {
+        if (error.status !== 409) throw error;
+      }
+    }
+  }
+  await notify('ops', 'Incident verified', `${inc.id} — ${b.severity} priority, ${autoAssigned ? 'auto-assigned to a response team' : 'ready for dispatch'}`, 'info', inc.id);
   emailReporter(inc, `RapidResQ: your report ${inc.id} is verified`, 'Our control room has verified your report. A response team will be assigned shortly.');
   await broadcast(inc.id);
   res.json({ ok: true });
@@ -199,23 +235,7 @@ router.post('/incidents/:id/assign', requireRole('ADMIN', 'DISPATCHER'), async (
   const { teamId } = parse(z.object({ teamId: z.string().min(1) }), req.body);
   const inc = await mustGetIncident(req.params.id);
   if (!['VERIFIED', 'ASSIGNED'].includes(inc.status)) throw new HttpError(400, 'Incident must be verified (and not yet accepted) to assign');
-  const [team] = await q('select id,name from teams where id=$1', [teamId]);
-  if (!team) throw new HttpError(404, 'Team not found');
-  if (inc.teamId === teamId) throw new HttpError(400, 'Already assigned to this team');
-  // Atomically claim the team so two dispatchers cannot double-book it
-  const claimed = await q("update teams set status='BUSY' where id=$1 and status='AVAILABLE' returning id", [teamId]);
-  if (!claimed.length) throw new HttpError(409, `${team.name} is not available`);
-  const oldTeam = inc.teamId;
-  if (oldTeam) await q("update teams set status='AVAILABLE' where id=$1", [oldTeam]);
-  await q('update incidents set team_id=$2 where id=$1', [inc.id, teamId]);
-  if (inc.status === 'VERIFIED') await moveTo({ ...inc, teamId }, 'ASSIGNED', req.user, `Assigned to ${team.name}`);
-  else await addEvent(inc.id, 'ASSIGNED', `Reassigned to ${team.name}`, req.user);
-  await audit(req.user, oldTeam ? 'Reassigned team' : 'Assigned team', { incidentId: inc.id, detail: team.name, ip: req.ip });
-  await notify('team:' + teamId, 'New assignment', `${inc.type} — ${inc.address}`, 'critical', inc.id);
-  emailTeam(teamId, `RapidResQ assignment: ${inc.id}`, `New ${inc.severity || ''} ${inc.type} incident assigned to ${team.name}.\nLocation: ${inc.address}\nOpen the RapidResQ app to accept.`);
-  emailReporter(inc, `RapidResQ: team assigned to ${inc.id}`, `${team.name} has been assigned to your incident.`);
-  if (oldTeam) { const { emit } = await import('../realtime.js'); emit('team:' + oldTeam, 'incident:removed', { id: inc.id }); }
-  await broadcast(inc.id); await broadcastTeams();
+  await assignTeam(inc, teamId, req.user, { ip: req.ip });
   res.json({ ok: true });
 });
 
