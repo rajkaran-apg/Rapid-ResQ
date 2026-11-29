@@ -12,6 +12,7 @@ import { useFetch } from '../lib/hooks.js';
 import { api } from '../lib/api.js';
 import { Geolocation } from '@capacitor/geolocation';
 import { MapPin, MapPinned } from 'lucide-react';
+import Assistant from './Assistant.jsx';
 
 const ITEMS = {
   dashboard: { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -102,6 +103,7 @@ export default function Layout() {
         <main className="rr-admin-main"><Outlet /></main>
       </div>
       <MobileBar main={main} more={more} link={link} logout={logout} user={user} theme={theme} toggleTheme={toggleTheme} />
+      {['ADMIN', 'DISPATCHER', 'RESPONDER'].includes(user.role) && <Assistant />}
     </div>
   );
 }

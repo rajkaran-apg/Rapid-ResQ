@@ -8,11 +8,14 @@ import { authenticate, requireRole, hashPassword } from '../auth.js';
 import { audit } from '../audit.js';
 import { broadcast, broadcastTeams } from '../services/incidents.js';
 import { sendInvite } from './auth.js';
+import { verifyAuditChain } from '../audit.js';
+import { buildAssistantContext, answerFromContext } from '../ai/assistant.js';
 import { disconnectUser } from '../sessions.js';
 
 const router = Router();
 router.use(authenticate);
 const ROLES = ['ADMIN', 'DISPATCHER', 'RESPONDER', 'VIEWER'];
+const assistantWindows = new Map();
 const TEAM_UNITS = ['Medical EMS', 'Fire & Hazmat', 'Traffic & Rescue', 'Security Response', 'General'];
 
 router.get('/admin/settings', requireRole('ADMIN', 'DISPATCHER'), async (_req, res) => {
@@ -137,6 +140,12 @@ router.patch('/admin/users/:id', requireRole('ADMIN'), async (req, res) => {
 });
 
 // ---------- audit log ----------
+router.get('/admin/audit/verify', requireRole('ADMIN'), async (req, res) => {
+  parse(z.object({}), req.query);
+  await audit(req.user, 'Verified audit chain', { ip: req.ip });
+  res.json(await verifyAuditChain());
+});
+
 router.get('/admin/audit', requireRole('ADMIN'), async (req, res) => {
   const f = req.query, where = [], params = [];
   const add = (sql, v) => { params.push(v); where.push(sql.replaceAll('?', '$' + params.length)); };
@@ -149,6 +158,21 @@ router.get('/admin/audit', requireRole('ADMIN'), async (req, res) => {
   const items = await q(`select id,at,actor_name,actor_role,action,incident_id,detail,outcome,ip from audit_logs ${w} order by at desc limit ${limit} offset ${offset}`, params);
   const [{ n }] = await q(`select count(*) as n from audit_logs ${w}`, params);
   res.json({ items, total: Number(n) });
+});
+
+// ---------- role-scoped local operations assistant ----------
+router.post('/ai/chat', requireRole('ADMIN', 'DISPATCHER', 'RESPONDER'), async (req, res) => {
+  const { message } = parse(z.object({ message: z.string().trim().min(1).max(500) }), req.body);
+  const now = Date.now(), recent = (assistantWindows.get(req.user.id) || []).filter(at => now - at < 10 * 60_000);
+  if (recent.length >= 20) {
+    await audit(req.user, 'Operations assistant rate limited', { detail: message.slice(0, 60), outcome: 'FAILED', ip: req.ip });
+    throw new HttpError(429, 'Assistant limit reached. Try again in a few minutes.');
+  }
+  recent.push(now); assistantWindows.set(req.user.id, recent);
+  const context = await buildAssistantContext(req.user);
+  if (!context) throw new HttpError(403, 'Assistant is unavailable for this role');
+  await audit(req.user, 'Operations assistant query', { detail: message.slice(0, 60), ip: req.ip });
+  res.json({ response: answerFromContext(context, message), source: 'local' });
 });
 
 // ---------- notifications ----------

@@ -9,6 +9,21 @@ const camel = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.repla
 export const q = async (text, params = []) => (await pool.query(text, params)).rows.map(camel);
 export const isMemoryDatabase = () => memoryDatabase;
 
+/** Run related writes atomically and expose rows with the usual camelCase keys. */
+export async function transaction(fn) {
+  const client = await pool.connect();
+  const query = async (text, params = []) => (await client.query(text, params)).rows.map(camel);
+  try {
+    await client.query('begin');
+    const result = await fn(query, client);
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally { client.release(); }
+}
+
 const SCHEMA = [
   `create table if not exists users (
     id text primary key, name text not null, email text not null unique, phone text,
@@ -47,6 +62,9 @@ const SCHEMA = [
   `create table if not exists audit_logs (
     id text primary key, at timestamptz not null default now(), actor_id text, actor_name text, actor_role text,
     action text not null, incident_id text, detail text, outcome text not null default 'SUCCESS', ip text)`,
+  `alter table audit_logs add column if not exists seq integer`,
+  `alter table audit_logs add column if not exists prev_hash text`,
+  `alter table audit_logs add column if not exists record_hash text`,
   `create table if not exists notifications (
     id text primary key, at timestamptz not null default now(), audience text not null,
     title text not null, body text not null, level text not null default 'info', incident_id text)`,
@@ -66,7 +84,8 @@ const SCHEMA = [
   `create index if not exists idx_incidents_status on incidents (status)`,
   `create index if not exists idx_incidents_created on incidents (created_at)`,
   `create index if not exists idx_incidents_team_status on incidents (team_id, status)`,
-  `create index if not exists idx_events_incident on incident_events (incident_id)`
+  `create index if not exists idx_events_incident on incident_events (incident_id)`,
+  `create unique index if not exists idx_audit_logs_seq on audit_logs(seq)`
 ];
 
 export async function initDb() {

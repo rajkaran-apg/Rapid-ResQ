@@ -10,6 +10,8 @@ import { hashPassword } from '../auth.js';
 import { outbox, sendViaBrevo } from '../mailer.js';
 import { uid } from '../http.js';
 import { runEscalationSweep } from '../escalation.js';
+import { audit, verifyAuditChain } from '../audit.js';
+import { buildAssistantContext } from '../ai/assistant.js';
 
 let app, server, realtime, realtimeUrl; const tokens = {}; let team1, team2, incId;
 const lastCode = to => { const m = [...outbox].reverse().find(o => o.to === to); return m.text.match(/\d{6}/)[0]; };
@@ -219,6 +221,7 @@ test('RBAC enforced by backend + denials audited', async () => {
   assert.equal(rejected.status, 200);
   assert.equal((await request(app).get('/api/admin/users').set(as(tokens.disp))).status, 403);
   assert.equal((await request(app).get('/api/admin/audit').set(as(tokens.view))).status, 403);
+  assert.equal((await request(app).get('/api/admin/audit/verify').set(as(tokens.view))).status, 403);
   const a = await request(app).get('/api/admin/audit?outcome=DENIED').set(as(tokens.admin));
   assert.ok(a.body.total >= 4);
   // viewer sees no reporter contact
@@ -336,4 +339,41 @@ test('account locks after 5 wrong passwords', async () => {
   for (let i = 0; i < 5; i++) await request(app).post('/api/auth/login').send({ email: 'lock@t.in', password: 'wrong' + i });
   const r = await request(app).post('/api/auth/login').send({ email: 'lock@t.in', password: 'Passw0rd!' });
   assert.equal(r.status, 429);
+});
+
+test('operations assistant is authenticated, audited, and scoped to responder team', async () => {
+  assert.equal((await request(app).post('/api/ai/chat').send({ message: 'show active incidents' })).status, 401);
+  assert.equal((await request(app).post('/api/ai/chat').set(as(tokens.view)).send({ message: 'show active incidents' })).status, 403);
+  const foreignId = uid();
+  await q(`insert into incidents(id,type,status,title,description,address,reporter_name,reporter_phone,team_id)
+    values($1,'Fire','ASSIGNED','Warehouse fire','private notes','Rau','Reporter','9999999999',$2)`, [foreignId, team2]);
+  const context = await buildAssistantContext({ id: 'resp-one', role: 'RESPONDER', teamId: team1 });
+  assert.equal(context.activeIncidents.some(incident => incident.id === foreignId), false);
+  assert.equal(JSON.stringify(context).includes('9999999999'), false);
+  const answer = await request(app).post('/api/ai/chat').set(as(tokens.r1)).send({ message: 'what is active?' });
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.source, 'local');
+  const logged = await request(app).get('/api/admin/audit?q=Operations%20assistant%20query').set(as(tokens.admin));
+  assert.ok(logged.body.items.some(item => item.detail === 'what is active?'));
+});
+
+test('admin can verify the tamper-evident audit chain', async () => {
+  const result = await request(app).get('/api/admin/audit/verify').set(as(tokens.admin));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.valid, true);
+  assert.ok(result.body.checked > 0);
+  assert.ok(result.body.latestHash);
+});
+
+test('audit chain serializes concurrent writes and detects edits', async () => {
+  await Promise.all(Array.from({ length: 20 }, (_, index) =>
+    audit({ id: 'parallel', name: 'Parallel writer', role: 'ADMIN' }, 'Parallel audit', { detail: String(index) })));
+  const valid = await verifyAuditChain();
+  assert.equal(valid.valid, true);
+  assert.ok(valid.checked >= 20);
+  const [row] = await q("select seq from audit_logs where action='Parallel audit' order by seq asc limit 1");
+  await q('update audit_logs set detail=$2 where seq=$1', [row.seq, 'tampered']);
+  const invalid = await verifyAuditChain();
+  assert.equal(invalid.valid, false);
+  assert.equal(invalid.firstBrokenSeq, row.seq);
 });

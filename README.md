@@ -22,6 +22,8 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 | Drag-and-drop dispatch | HTML5 drag-drop (desktop) + tap-to-assign (phone) |
 | Dashboards / graphs | Live KPIs, response & resolution time, resolution rate, ratings, Recharts graphs, team performance |
 | AI triage | Naive-Bayes NLP model (type + priority + confidence); admin reviews; suggestion and final decision logged |
+| Operations assistant | Authenticated local briefing with role-scoped incident and team context; no incident data is sent to an AI provider |
+| Audit integrity | SHA-256 hash chain for new audit rows; admins can verify the chain from the Audit trail |
 | Cloud deployment | Postgres (Neon/Supabase), Render single service (API + WebSocket + web), env-based secrets, HTTPS |
 | Mobile app | Capacitor Android app from the same code; native tokens use Android secure storage and network changes trigger offline sync |
 
@@ -72,8 +74,14 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
     npm test            # API tests (auth, MFA, RBAC, lifecycle, audit, SOS, retry safety)
     npm run eval:ai     # cross-validation accuracy of triage model
 
+## Assistant and audit integrity
+- The operations assistant is a deterministic local briefing, not a generative AI model. Its data is built on the server: dispatchers see active incidents and available teams, responders see only their own team's active incidents, and admins see aggregate counts and audit status.
+- Each account can make 20 assistant requests per 10 minutes. Queries are recorded in the audit log with the first 60 characters.
+- New audit rows are linked by SHA-256 hashes. Older unhashed records are reported as legacy. The integrity check detects edits within the stored chain; it is not an external backup or signed timestamp.
+
 ## Honest limitations (viva me bata sakte ho)
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
+- The operations assistant uses fixed local summaries. A generative AI integration is not enabled in this release.
 - Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
 - Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
 - Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. A responder can opt in to share GPS while an incident is en route; citizens see the fresh location on the tracking page and staff see it on the live map. Sharing stops when the responder arrives or ends the incident.
