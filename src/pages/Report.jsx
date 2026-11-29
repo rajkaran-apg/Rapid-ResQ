@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   MapPin, Camera, Search, LogIn, Sun, Moon,
   ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2,
-  AlertTriangle, ClipboardList, Activity, Zap, ChevronRight, Siren, WifiOff
+  AlertTriangle, ClipboardList, ChevronRight, Siren, WifiOff
 } from 'lucide-react';
 
 import { api } from '../lib/api.js';
@@ -148,23 +148,23 @@ export default function Report() {
   const nextStep = () => {
     setErr('');
 
-    if (!f.description.trim()) {
-      setErr('Please describe what happened.');
-      return;
-    }
-
-    if (!f.address.trim()) {
+    if (step === 2 && !f.address.trim()) {
       setErr('Please enter the incident address or landmark.');
       return;
     }
 
-    setStep(2);
+    if (step === 3 && !f.description.trim()) {
+      setErr('Please describe what happened.');
+      return;
+    }
+
+    setStep(current => Math.min(5, current + 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const previousStep = () => {
     setErr('');
-    setStep(1);
+    setStep(current => Math.max(1, current - 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -345,43 +345,21 @@ export default function Report() {
           </div>
         </header>
 
-        {/* Emergency banner */}
-        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 p-4">
-          <div className="rounded-xl bg-red-500/15 p-2 text-red-500">
-            <AlertTriangle size={22} />
-          </div>
-          <div>
-            <div className="font-bold text-red-500">
-              Emergency assistance
-            </div>
-            <p className="mt-1 text-sm" style={secondaryStyle}>
-              Report an incident to our response team. For immediate
-              life-threatening emergencies, call 112.
-            </p>
-          </div>
-        </div>
-
-        <button type="button" onClick={sendSos} disabled={sosBusy} className="mb-5 flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-red-600 px-5 py-4 text-lg font-extrabold text-white shadow-lg shadow-red-900/30 transition hover:bg-red-500 active:scale-[.99] disabled:opacity-70" aria-label="Send an emergency SOS with your location">
-          <Siren size={23} className={sosBusy ? 'animate-pulse' : ''} />{sosBusy ? 'Getting your location…' : 'Send emergency SOS'}
-        </button>
-        <p className="-mt-3 mb-5 text-center text-xs" style={secondaryStyle}>One tap shares your current or last known location. For immediate life-threatening emergencies, call 112.</p>
-        {pendingCount > 0 && <div className="mb-5 flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-amber-300"><WifiOff size={17} /> {pendingCount} saved {pendingCount === 1 ? 'action' : 'actions'} waiting for internet.</div>}
-
         {/* Intro */}
-        <section className="rr-report-hero mb-6">
+        <section className="rr-report-hero mb-4">
           <div className="rr-report-hero-copy">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold"
+            <div className="mb-2 inline-flex items-center gap-2 text-xs font-semibold"
               style={{ background: 'var(--surface-soft)', color: 'var(--accent)' }}>
               <ShieldCheck size={15} />
-              RapidResQ Emergency Network
+              PUBLIC EMERGENCY REPORT
             </div>
 
             <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
-              Report an <span style={{ color: 'var(--accent)' }}>emergency.</span>
+              How can we <span style={{ color: 'var(--accent)' }}>help?</span>
             </h1>
 
             <p className="mt-2 text-sm" style={secondaryStyle}>
-              Share the details. Help us get the right response to the right place.
+              Send an emergency report to the RapidResQ response team.
             </p>
 
             <button type="button" onClick={scrollToTracking} className="rr-track-shortcut">
@@ -389,30 +367,35 @@ export default function Report() {
             </button>
           </div>
 
-          <div className="rr-response-visual" aria-hidden="true">
-            <div className="rr-response-radar"><span /><span /><span /><i><Activity size={27} /></i></div>
-            <div className="rr-response-orbit rr-orbit-a" />
-            <div className="rr-response-orbit rr-orbit-b" />
-            <div className="rr-response-point rr-point-a" />
-            <div className="rr-response-point rr-point-b" />
-            <div className="rr-response-status"><span className="rr-status-pulse" /><span><b>Response network</b><small>Ready to coordinate</small></span><Zap size={16} /></div>
-          </div>
         </section>
 
+        <section className="rr-sos-panel mb-6" aria-label="Emergency SOS">
+          <div className="rr-sos-copy">
+            <span className="rr-sos-kicker"><AlertTriangle size={15} /> Need help right now?</span>
+            <p>Share your location with the control room in one tap.</p>
+          </div>
+          <button type="button" onClick={sendSos} disabled={sosBusy} className="rr-sos-button" aria-label="Send an emergency SOS with your location">
+            <Siren size={20} className={sosBusy ? 'animate-pulse' : ''} />{sosBusy ? 'Getting location…' : 'Send SOS'}
+          </button>
+          <a className="rr-call-112" href="tel:112">For immediate life-threatening danger, call <strong>112</strong></a>
+        </section>
+
+        {pendingCount > 0 && <div className="mb-5 flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-sm text-amber-300"><WifiOff size={17} /> {pendingCount} saved {pendingCount === 1 ? 'action' : 'actions'} waiting for internet.</div>}
+
         {/* Progress */}
-        <div className="card rr-progress-card mb-5 p-4">
+        <div className="rr-progress-card mb-3" aria-label={`Step ${step} of 5`}>
           <div className="mb-3 flex items-center justify-between">
             <div>
               <div className="text-sm font-bold">
-                Step {step} of 2
+                Step {step} of 5
               </div>
               <div className="mt-1 text-xs" style={secondaryStyle}>
-                {step === 1 ? 'Incident information' : 'Your contact information'}
+                {['Incident type', 'Location', 'What happened', 'Photo (optional)', 'Contact information'][step - 1]}
               </div>
             </div>
 
             <div className="text-sm font-bold" style={{ color: 'var(--accent)' }}>
-              {step === 1 ? '50%' : '100%'}
+              {Math.round(step * 20)}%
             </div>
           </div>
 
@@ -420,46 +403,34 @@ export default function Report() {
             <div
               className="h-full rounded-full transition-all duration-500"
               style={{
-                width: step === 1 ? '50%' : '100%',
+                width: `${step * 20}%`,
                 background: 'var(--accent)'
               }}
             />
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold"
-              style={{ color: step === 1 ? 'var(--accent)' : 'var(--text-muted)' }}>
-              <span className="grid h-7 w-7 place-items-center rounded-full"
-                style={{ background: step === 1 ? 'var(--accent)' : 'var(--surface-soft)', color: step === 1 ? '#fff' : 'var(--text-secondary)' }}>
-                {step > 1 ? <CheckCircle2 size={16} /> : '1'}
-              </span>
-              Incident details
-            </div>
-
-            <div className="flex items-center gap-2 text-xs font-semibold"
-              style={{ color: step === 2 ? 'var(--accent)' : 'var(--text-muted)' }}>
-              <span className="grid h-7 w-7 place-items-center rounded-full"
-                style={{ background: step === 2 ? 'var(--accent)' : 'var(--surface-soft)', color: step === 2 ? '#fff' : 'var(--text-secondary)' }}>
-                2
-              </span>
-              Your details
-            </div>
+          <div className="rr-step-labels mt-4">
+            {['Type', 'Location', 'Details', 'Photo', 'Contact'].map((label, index) => {
+              const number = index + 1;
+              const active = step === number;
+              const complete = step > number;
+              return <div key={label} className={`rr-step-label${active ? ' is-active' : ''}${complete ? ' is-complete' : ''}`} aria-current={active ? 'step' : undefined}>
+                <span>{complete ? <CheckCircle2 size={15} /> : number}</span>{label}
+              </div>;
+            })}
           </div>
         </div>
 
         <form className="card rr-report-form p-5 sm:p-6" onSubmit={submit}>
 
-          {step === 1 && (
+          {step <= 4 && (
             <>
               <div className="mb-5">
-                <h2 className="text-xl font-extrabold">
-                  What happened?
-                </h2>
-                <p className="mt-1 text-sm" style={secondaryStyle}>
-                  Tell us about the emergency.
-                </p>
+                <h2 className="text-xl font-extrabold">{['Choose the incident type', 'Where is it happening?', 'What happened?', 'Add a photo'][step - 1]}</h2>
+                <p className="mt-1 text-sm" style={secondaryStyle}>{['Choose the option that best fits.', 'Share the location so responders can find you.', 'A few details help us send the right response.', 'A photo can help responders prepare. This step is optional.'][step - 1]}</p>
               </div>
 
+              <div className={step === 1 ? '' : 'hidden'}>
               <label className="lbl">Select incident type</label>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -486,7 +457,9 @@ export default function Report() {
                   </button>
                 ))}
               </div>
+              </div>
 
+              <div className={step === 3 ? '' : 'hidden'}>
               <label className="lbl">Describe the situation</label>
               <textarea
                 required
@@ -496,7 +469,9 @@ export default function Report() {
                 onChange={set('description')}
                 placeholder="Describe what happened, how many people are affected, and any immediate danger..."
               />
+              </div>
 
+              <div className={step === 2 ? '' : 'hidden'}>
               <label className="lbl">Incident location</label>
 
               <button
@@ -525,7 +500,9 @@ export default function Report() {
                 value={f.address}
                 onChange={set('address')}
               />
+              </div>
 
+              <div className={step === 4 ? '' : 'hidden'}>
               <label className="lbl">Incident photo (optional)</label>
 
               <label
@@ -556,22 +533,24 @@ export default function Report() {
                   />
                 </div>
               )}
+              </div>
 
               <div className="mt-5">
                 <ErrorBox message={err} />
               </div>
 
-              <button
-                type="button"
-                onClick={nextStep}
-                className="btn mt-4 w-full py-3 text-base"
-              >
-                Continue to your details <ArrowRight size={18} />
-              </button>
+              <div className="rr-report-submit-bar mt-4 grid grid-cols-2 gap-3">
+                <button type="button" className="btn-ghost btn" onClick={previousStep} disabled={step === 1}>
+                  <ArrowLeft size={17} /> Back
+                </button>
+                <button type="button" onClick={nextStep} className="btn py-3 text-base">
+                  {step === 4 ? 'Continue to contact' : 'Continue'} <ArrowRight size={18} />
+                </button>
+              </div>
             </>
           )}
 
-          {step === 2 && (
+          {step === 5 && (
             <>
               <div className="mb-5">
                 <h2 className="text-xl font-extrabold">
@@ -605,7 +584,7 @@ export default function Report() {
 
                 <button
                   type="button"
-                  onClick={previousStep}
+                  onClick={() => { setErr(''); setStep(1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                   className="mt-3 text-sm font-semibold"
                   style={{ color: 'var(--accent)' }}
                 >
@@ -646,7 +625,7 @@ export default function Report() {
                 <ErrorBox message={err} />
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="rr-report-submit-bar mt-4 grid grid-cols-2 gap-3">
                 <button
                   type="button"
                   className="btn-ghost btn"

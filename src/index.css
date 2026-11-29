@@ -338,6 +338,61 @@ body {
   .rr-report-page *, .rr-report-page *::before { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
+/* Public report: quiet hierarchy, clear SOS, generous touch spacing on both web and app. */
+.rr-report-page { padding-inline: clamp(16px, 4vw, 32px); }
+.rr-report-page > div { max-width: 760px; }
+.rr-report-page header { min-height: 76px; }
+.rr-report-hero { display: block; padding: 12px 2px 18px; overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; animation: none; }
+.rr-report-hero-copy { max-width: 620px; }
+.rr-report-hero-copy > div:first-child { padding: 0 !important; letter-spacing: .11em; }
+.rr-report-hero-copy h1 { margin-top: 8px; font-size: clamp(2rem, 6vw, 2.8rem); letter-spacing: -.055em; }
+.rr-track-shortcut { min-height: 44px; margin-top: 8px; }
+.rr-sos-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 20px; padding: 18px; border: 1px solid color-mix(in srgb, #dc4545 24%, var(--border-color)); border-radius: 20px; background: color-mix(in srgb, #dc4545 5%, var(--surface)); }
+.rr-sos-copy { min-width: 0; }
+.rr-sos-kicker { display: inline-flex; align-items: center; gap: 7px; color: #e05c5c; font-size: 14px; font-weight: 800; }
+.rr-sos-copy p { margin: 6px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+.rr-sos-button { display: inline-flex; min-width: 136px; min-height: 52px; align-items: center; justify-content: center; gap: 9px; padding: 0 18px; border: 0; border-radius: 14px; color: white; background: #cf353b; box-shadow: 0 7px 18px #bd343326; font-size: 15px; font-weight: 800; cursor: pointer; transition: background .18s ease, transform .18s ease; }
+.rr-sos-button:hover:not(:disabled) { transform: translateY(-1px); background: #b92c34; }
+.rr-sos-button:disabled { opacity: .7; cursor: wait; }
+.rr-call-112 { grid-column: 1 / -1; width: fit-content; min-height: 40px; display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); font-size: 12px; text-decoration: none; }
+.rr-call-112 strong { color: #e05c5c; }
+.rr-progress-card { padding: 14px 16px; border: 1px solid var(--border-color); border-radius: 17px; background: var(--surface); box-shadow: 0 5px 20px var(--shadow-color); animation: none; }
+.rr-step-labels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.rr-step-label { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--text-muted); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.rr-step-label > span { display: grid; width: 25px; height: 25px; flex: 0 0 auto; place-items: center; border: 1px solid var(--border-color); border-radius: 50%; color: var(--text-secondary); background: var(--surface-soft); font-size: 10px; }
+.rr-step-label.is-active { color: var(--accent); }
+.rr-step-label.is-active > span,.rr-step-label.is-complete > span { border-color: var(--accent); color: white; background: var(--accent); }
+.rr-report-form { padding: clamp(18px, 4vw, 28px); border-radius: 20px; animation: none; }
+.rr-report-form h2 { letter-spacing: -.025em; }
+.rr-report-form .lbl { margin-top: 22px; margin-bottom: 8px; font-size: 11px; font-weight: 750; letter-spacing: .06em; }
+.rr-report-form .inp { min-height: 48px; border-radius: 13px; }
+.rr-report-form textarea.inp { min-height: 116px; }
+.rr-incident-choice { min-height: 88px; padding: 13px; border-radius: 15px; box-shadow: none; }
+.rr-incident-choice:hover { transform: translateY(-1px); }
+.rr-report-submit-bar { position: sticky; z-index: 5; bottom: max(8px, env(safe-area-inset-bottom)); padding: 10px; border: 1px solid var(--border-color); border-radius: 17px; background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 8px 26px var(--shadow-color); backdrop-filter: blur(14px); }
+.rr-report-submit-bar .btn { min-height: 48px; }
+.rr-track-card { padding: clamp(18px, 4vw, 25px); border-radius: 20px; animation: none; }
+.rr-report-page footer { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+@media (max-width: 640px) {
+  .rr-report-page { padding-inline: 16px; }
+  .rr-report-page header { min-height: 66px; padding-block: 12px; }
+  .rr-report-page header img { width: 38px; height: 38px; }
+  .rr-report-page header .text-xl { font-size: 17px; }
+  .rr-report-page header .btn-sm { min-height: 40px; padding-inline: 10px; font-size: 12px; }
+  .rr-report-hero { padding: 10px 0 16px; }
+  .rr-sos-panel { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .rr-sos-button { width: 100%; }
+  .rr-call-112 { grid-column: auto; }
+  .rr-progress-card { padding: 12px; }
+  .rr-step-labels { gap: 2px; }
+  .rr-step-label { flex-direction: column; gap: 4px; font-size: 9px; }
+  .rr-step-label > span { width: 24px; height: 24px; }
+  .rr-report-form { padding: 18px; }
+  .rr-incident-choice { min-height: 82px; }
+  .rr-report-submit-bar { margin-inline: -6px; }
+  .rr-track-card form { align-items: stretch; }
+}
+
 /* App shell: responsive layouts for full desktop operations and mobile-first field use. */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { width: 100%; min-width: 0; max-width: 100%; }
