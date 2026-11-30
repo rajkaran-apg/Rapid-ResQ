@@ -38,8 +38,13 @@ const Shell = ({ title, sub, children }) => (
   </div>
 );
 
-const CodeInput = ({ value, onChange }) => (
-  <input className="inp rr-code-input" aria-label="Six digit verification code" inputMode="numeric" maxLength={6} autoFocus value={value} onChange={e => onChange(e.target.value.replace(/\D/g, ''))} placeholder="000000" />
+const CodeInput = ({ value, onChange, id }) => (
+  <div className="rr-code-control">
+    <input id={id} className="rr-code-entry" aria-label="Six digit verification code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} autoFocus value={value} onChange={e => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+    <div className="rr-code-slots" aria-hidden="true">
+      {Array.from({ length: 6 }, (_, index) => <span key={index} className={value[index] ? 'has-value' : ''}>{value[index] || ''}</span>)}
+    </div>
+  </div>
 );
 
 export function Login() {
@@ -89,7 +94,7 @@ export function Login() {
         <form onSubmit={step === 'verify' ? verifyEmail : otp} className="rr-auth-form rr-code-form">
           <div className="rr-code-illustration"><span><Radio size={24} /></span><small>EMAIL VERIFICATION</small></div>
           <label className="rr-auth-label" htmlFor="rr-login-code">Six-digit code</label>
-          <CodeInput value={code} onChange={setCode} />
+          <CodeInput id="rr-login-code" value={code} onChange={setCode} />
           <div className="rr-auth-error"><ErrorBox message={err} /></div>
           <button className="btn rr-auth-submit" disabled={busy || code.length !== 6}>{busy ? <><span className="rr-button-spinner" /> Checking…</> : <>{step === 'verify' ? 'Verify email' : 'Sign in'} <ArrowRight size={18} /></>}</button>
           <button type="button" className="rr-auth-back-link" onClick={() => { setStep('creds'); setErr(''); }}><ArrowLeft size={15} /> Use a different account</button>
@@ -117,7 +122,7 @@ export function Register() {
           <div className="rr-auth-error"><ErrorBox message={err} /></div><button className="btn rr-auth-submit" disabled={busy}>Create account <ArrowRight size={18} /></button>
           <div className="mt-4 text-center text-sm"><Link className="text-blue-300" to="/login">Already have an account?</Link></div>
         </form>) : (
-        <form onSubmit={ver} className="rr-auth-form"><div className="mt-4"><CodeInput value={code} onChange={setCode} /></div><div className="rr-auth-error"><ErrorBox message={err} /></div>
+        <form onSubmit={ver} className="rr-auth-form"><div className="mt-4"><CodeInput id="rr-register-code" value={code} onChange={setCode} /></div><div className="rr-auth-error"><ErrorBox message={err} /></div>
           <button className="btn rr-auth-submit" disabled={busy || code.length !== 6}>Verify email <ArrowRight size={18} /></button></form>)}
     </Shell>
   );
@@ -136,7 +141,7 @@ export function Forgot() {
           <div className="rr-auth-input-wrap"><AtSign size={18} /><input id="rr-forgot-email" className="inp" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="name@organization.org" /></div>
           <div className="rr-auth-error"><ErrorBox message={err} /></div><button className="btn rr-auth-submit" disabled={busy}>Send login code <ArrowRight size={18} /></button></form>
       ) : (
-        <form onSubmit={reset} className="rr-auth-form"><label className="rr-auth-label" htmlFor="rr-reset-code">Six-digit code</label><CodeInput value={code} onChange={setCode} />
+        <form onSubmit={reset} className="rr-auth-form"><label className="rr-auth-label" htmlFor="rr-reset-code">Six-digit code</label><CodeInput id="rr-reset-code" value={code} onChange={setCode} />
           <label className="rr-auth-label" htmlFor="rr-reset-password">New password</label><input id="rr-reset-password" className="inp" type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="8+ chars, letter and number" />
           <div className="rr-auth-error"><ErrorBox message={err} /></div><button className="btn rr-auth-submit" disabled={busy || code.length !== 6}>Update password <ArrowRight size={18} /></button></form>)}
     </Shell>
