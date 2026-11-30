@@ -1,7 +1,6 @@
 import { Capacitor } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
 import { api } from './api.js';
-
-const nativePushPlugin = async () => (await import('@capacitor/push-notifications')).PushNotifications;
 
 function withTimeout(promise, message, ms = 12_000) {
   let timer;
@@ -19,7 +18,6 @@ function vapidBytes(value) {
 
 async function enableAndroidPush(onStatus) {
   onStatus('Loading Android notification support…');
-  const PushNotifications = await withTimeout(nativePushPlugin(), 'Could not load Android notification support. Reinstall the latest RapidResQ APK.', 8_000);
   onStatus('Checking notification permission…');
   let permission = await withTimeout(PushNotifications.checkPermissions(), 'Android did not respond to the notification permission check.', 8_000);
   if (permission.receive !== 'granted') permission = await withTimeout(PushNotifications.requestPermissions(), 'Android did not respond to the notification permission request.', 20_000);
@@ -78,7 +76,7 @@ export async function enablePushNotifications(onStatus = () => {}) {
 
 export async function disablePushNotifications(provider) {
   if (provider === 'fcm' && Capacitor.isNativePlatform()) {
-    try { await (await nativePushPlugin()).unregister(); } catch { /* Remove the server record even if the OS token already expired. */ }
+    try { await PushNotifications.unregister(); } catch { /* Remove the server record even if the OS token already expired. */ }
   } else if (provider === 'web' && 'serviceWorker' in navigator) {
     const registration = await navigator.serviceWorker.getRegistration('/push-sw.js');
     const subscription = await registration?.pushManager.getSubscription();
@@ -90,7 +88,6 @@ export async function disablePushNotifications(provider) {
 export async function listenForPushActions() {
   if (!Capacitor.isNativePlatform()) return () => {};
   try {
-    const PushNotifications = await nativePushPlugin();
     const handle = await PushNotifications.addListener('pushNotificationActionPerformed', action => {
       const path = action.notification?.data?.path;
       if (typeof path === 'string' && path.startsWith('/app/')) window.location.hash = path;
