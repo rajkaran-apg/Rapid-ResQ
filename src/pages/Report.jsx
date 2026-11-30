@@ -366,16 +366,18 @@ export default function Report() {
               Already reported? Track your update <ChevronRight size={16} />
             </button>
           </div>
-          <div className="rr-response-scene" aria-hidden="true">
-            <div className="rr-scene-road road-a" /><div className="rr-scene-road road-b" /><div className="rr-scene-road road-c" />
-            <svg className="rr-scene-route" viewBox="0 0 320 190" fill="none">
-              <path className="rr-route-shadow" d="M36 145C83 145 74 82 132 82s46 45 94 45 29-53 63-53" />
-              <path className="rr-route-line" d="M36 145C83 145 74 82 132 82s46 45 94 45 29-53 63-53" />
-            </svg>
-            <span className="rr-scene-pin pin-report"><i /><small>REPORT</small></span>
-            <span className="rr-scene-pin pin-unit"><i /><small>UNIT 04</small></span>
-            <span className="rr-scene-dispatch"><span className="rr-dispatch-signal"><i /><i /><i /></span><b>Response network</b><small>Coordinating nearby help</small><span className="rr-dispatch-state"><i /> READY</span></span>
-            <span className="rr-scene-label">FIELD RESPONSE · LIVE</span>
+          <div className="rr-response-stack">
+            <div className="rr-response-scene" aria-hidden="true">
+              <div className="rr-scene-road road-a" /><div className="rr-scene-road road-b" /><div className="rr-scene-road road-c" />
+              <svg className="rr-scene-route" viewBox="0 0 320 190" fill="none">
+                <path className="rr-route-shadow" d="M36 145C74 145 72 83 132 83S184 127 226 127S256 58 282 57" />
+                <path className="rr-route-line" d="M36 145C74 145 72 83 132 83S184 127 226 127S256 58 282 57" />
+              </svg>
+              <span className="rr-scene-pin pin-report"><i /><small>REPORT</small></span>
+              <span className="rr-scene-pin pin-unit"><i /><small>UNIT 04</small></span>
+              <span className="rr-scene-label">FIELD RESPONSE · LIVE</span>
+            </div>
+            <div className="rr-scene-dispatch"><span className="rr-dispatch-signal"><i /><i /><i /></span><b>Response network</b><small>Coordinating nearby help</small><span className="rr-dispatch-state"><i /> READY</span></div>
           </div>
         </section>
 

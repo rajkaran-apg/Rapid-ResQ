@@ -111,8 +111,8 @@ export default function Dashboard() {
           <select className="inp" aria-label="Filter by team" value={f.teamId} onChange={set('teamId')}><option value="">Any team</option>{(teams.data || []).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
           <input className="inp" aria-label="Filter by location" placeholder="Location contains…" value={f.location} onChange={set('location')} />
           <input className="inp" aria-label="Search incident" placeholder="Search ID / text" value={f.q} onChange={set('q')} />
-          <input className="inp" aria-label="From date" type="date" value={f.from} onChange={set('from')} />
-          <input className="inp" aria-label="To date" type="date" value={f.to} onChange={set('to')} />
+          <label className="rr-date-field"><span>From date <small>MM/DD/YYYY</small></span><input className="inp" aria-label="From date, month day year" type="date" value={f.from} onChange={set('from')} /></label>
+          <label className="rr-date-field"><span>To date <small>MM/DD/YYYY</small></span><input className="inp" aria-label="To date, month day year" type="date" value={f.to} onChange={set('to')} /></label>
           <button type="button" className="rr-reset-filters" onClick={() => setF(BLANK)}>Reset filters</button>
         </div>}
         <div className="rr-incident-grid">

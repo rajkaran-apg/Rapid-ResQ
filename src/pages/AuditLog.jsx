@@ -26,10 +26,11 @@ export default function AuditLog() {
         </div>}{integrityError && <div role="alert" className="text-sm text-red-300">{integrityError}</div>}</div>
         <button className="btn" disabled={checking} onClick={verify}>{checking ? 'Verifying…' : 'Verify integrity'}</button>
       </section>
-      <div className="card grid grid-cols-2 gap-2 md:grid-cols-4">
+      <div className="rr-audit-filters card grid grid-cols-2 gap-2 md:grid-cols-4">
         <input className="inp col-span-2 md:col-span-1" placeholder="Search action / user / incident" value={f.q} onChange={set('q')} />
         <select className="inp" value={f.outcome} onChange={set('outcome')}><option value="">All outcomes</option><option value="SUCCESS">Success</option><option value="DENIED">Permission denied</option><option value="FAILED">Failed</option></select>
-        <input className="inp" type="date" value={f.from} onChange={set('from')} /><input className="inp" type="date" value={f.to} onChange={set('to')} />
+        <label className="rr-date-field"><span>From date <small>MM/DD/YYYY</small></span><input className="inp" aria-label="From date, month day year" type="date" value={f.from} onChange={set('from')} /></label>
+        <label className="rr-date-field"><span>To date <small>MM/DD/YYYY</small></span><input className="inp" aria-label="To date, month day year" type="date" value={f.to} onChange={set('to')} /></label>
       </div>
       {loading && !data ? <Spinner /> : <div className="mt-3 grid gap-2">
         {data?.items.length === 0 && <Empty>No audit records match.</Empty>}
