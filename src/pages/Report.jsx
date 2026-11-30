@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  MapPin, Camera, Video, Search, LogIn, Sun, Moon,
+  MapPin, Camera, Video, Search, LogIn, Sun, Moon, Download,
   ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2,
   AlertTriangle, ClipboardList, ChevronRight, Siren, WifiOff
 } from 'lucide-react';
@@ -383,9 +383,20 @@ export default function Report() {
               Send an emergency report to the RapidResQ response team.
             </p>
 
-            <button type="button" onClick={scrollToTracking} className="rr-track-shortcut">
-              Already reported? Track your update <ChevronRight size={16} />
-            </button>
+            <div className="rr-report-hero-actions">
+              <button type="button" onClick={scrollToTracking} className="rr-track-shortcut">
+                Already reported? Track your update <ChevronRight size={16} />
+              </button>
+              <a
+                href="/downloads/RapidResQ.apk"
+                className="rr-app-download"
+                download="RapidResQ.apk"
+                aria-label="Download the RapidResQ Android app"
+              >
+                <Download size={15} />
+                <span>Download Android app</span>
+              </a>
+            </div>
           </div>
           <div className="rr-response-stack">
             <div className="rr-response-scene" aria-hidden="true">

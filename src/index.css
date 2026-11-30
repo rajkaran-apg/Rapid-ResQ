@@ -299,6 +299,10 @@ button, input, textarea, select { font: inherit; }
 .rr-report-hero-copy h1 { font-size: clamp(1.8rem, 4vw, 2.35rem); line-height: 1.1; letter-spacing: -.045em; }
 .rr-track-shortcut { display: inline-flex; align-items: center; gap: 5px; margin-top: 13px; padding: 0; border: 0; color: var(--accent); background: transparent; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; transition: gap .18s ease, color .18s ease; }
 .rr-track-shortcut:hover { gap: 9px; color: var(--accent-hover); }
+.rr-report-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.rr-app-download { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 11px; color: var(--text-primary); background: var(--surface); font-size: 12px; font-weight: 750; text-decoration: none; transition: border-color .18s ease, color .18s ease, background .18s ease; }
+.rr-app-download:hover { border-color: var(--accent); color: var(--accent); background: var(--surface-soft); }
+.rr-app-download:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
 .rr-response-visual { position: relative; min-height: 205px; display: grid; place-items: center; overflow: hidden; }
 .rr-response-visual::before { position: absolute; inset: 0; content: ""; opacity: .23; background-image: linear-gradient(32deg, transparent 48%, var(--border-color) 49%, transparent 50%), linear-gradient(148deg, transparent 48%, var(--border-color) 49%, transparent 50%); background-size: 38px 36px; mask-image: radial-gradient(ellipse, #000, transparent 72%); }
 .rr-response-radar { position: relative; z-index: 1; width: 140px; height: 140px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 13%, transparent), transparent 69%); }
