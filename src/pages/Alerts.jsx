@@ -10,7 +10,7 @@ import { disablePushNotifications, enablePushNotifications } from '../lib/push.j
 export default function Alerts() {
   const { data } = useFetch(() => api('/notifications'), [], ['notification']);
   const { user } = useAuth();
-  const [push, setPush] = useState(null), [pushBusy, setPushBusy] = useState(false);
+  const [push, setPush] = useState(null), [pushBusy, setPushBusy] = useState(false), [pushStage, setPushStage] = useState('');
   const canPush = ['ADMIN', 'DISPATCHER', 'RESPONDER'].includes(user?.role);
   const provider = Capacitor.isNativePlatform() ? 'fcm' : 'web';
   const refreshPush = async () => {
@@ -22,17 +22,18 @@ export default function Alerts() {
   useEffect(() => { if (canPush) refreshPush(); }, [canPush]);
   const togglePush = async () => {
     setPushBusy(true);
+    setPushStage('Starting notification setup…');
     try {
       if (push?.providers?.includes(provider)) {
         await disablePushNotifications(provider);
         toast('Push alerts turned off for this account', 'success');
       } else {
-        await enablePushNotifications();
+        await enablePushNotifications(setPushStage);
         toast('Push alerts enabled on this device', 'success');
       }
       await refreshPush();
     } catch (error) { toast(error.message || 'Could not update push settings', 'error'); }
-    finally { setPushBusy(false); }
+    finally { setPushBusy(false); setPushStage(''); }
   };
   const pushConfigured = provider === 'fcm' ? push?.firebase : push?.web;
   const dot = { critical: 'bg-red-400', warn: 'bg-orange-400', success: 'bg-green-400', info: 'bg-blue-400' };
@@ -45,6 +46,7 @@ export default function Alerts() {
         <button type="button" className={push?.providers?.includes(provider) ? 'btn-ghost btn' : 'btn'} disabled={!pushConfigured || pushBusy} onClick={togglePush}>
           {pushBusy ? 'Updating…' : push?.providers?.includes(provider) ? 'Turn off push alerts' : 'Enable push alerts'}
         </button>
+        {pushBusy && <small className="rr-push-note w-full">{pushStage}</small>}
       </section>}
       {!data ? <Spinner /> : data.length === 0 ? <Empty>No notifications yet.</Empty> :
         <div className="grid gap-2">{data.map(n => (
