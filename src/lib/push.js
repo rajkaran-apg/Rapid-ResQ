@@ -16,18 +16,21 @@ async function enableAndroidPush() {
   if (permission.receive !== 'granted') throw new Error('Allow notifications in Android settings to continue.');
 
   const token = await new Promise(async (resolve, reject) => {
-    let tokenListener, errorListener, timer;
-    const clean = async () => {
+    let tokenListener, errorListener, timer, settled = false;
+    const clean = () => {
       clearTimeout(timer);
-      await tokenListener?.remove();
-      await errorListener?.remove();
+      for (const listener of [tokenListener, errorListener]) {
+        try { void listener?.remove().catch(() => {}); } catch { /* A timed-out native bridge may not be available for cleanup. */ }
+      }
     };
+    const succeed = value => { if (settled) return; settled = true; clean(); resolve(value); };
+    const fail = error => { if (settled) return; settled = true; clean(); reject(error); };
     try {
-      tokenListener = await PushNotifications.addListener('registration', async result => { await clean(); resolve(result.value); });
-      errorListener = await PushNotifications.addListener('registrationError', async error => { await clean(); reject(new Error(error.error || 'Could not register this Android device for push.')); });
-      timer = setTimeout(async () => { await clean(); reject(new Error('Android push registration timed out.')); }, 15_000);
+      tokenListener = await PushNotifications.addListener('registration', result => succeed(result.value));
+      errorListener = await PushNotifications.addListener('registrationError', error => fail(new Error(error.error || 'Could not register this Android device for push.')));
+      timer = setTimeout(() => fail(new Error('Android push registration timed out. Check Google Play services and try again.')), 15_000);
       await PushNotifications.register();
-    } catch (error) { await clean(); reject(error); }
+    } catch (error) { fail(error); }
   });
   await api('/notifications/push-subscriptions', { method: 'POST', body: { provider: 'fcm', token } });
 }
