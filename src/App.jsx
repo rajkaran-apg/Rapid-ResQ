@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react';
 import SplashScreen from './components/SplashScreen.jsx';
 import { flushQueue, watchQueue } from './lib/offlineQueue.js';
 import { toast } from './components/ui.jsx';
+import { listenForPushActions } from './lib/push.js';
 /** Frontend guard is only for UX — the real permission checks run on the server. */
 function Guard({ roles, children }) {
   const { user, ready } = useAuth();
@@ -44,6 +45,12 @@ export default function App() {
     window.addEventListener('rapidresq:report-sent', sent);
     flushQueue();
     return () => { stop?.(); window.removeEventListener('rapidresq:report-sent', sent); };
+  }, []);
+
+  useEffect(() => {
+    let stop;
+    listenForPushActions().then(unsubscribe => { stop = unsubscribe; });
+    return () => stop?.();
   }, []);
 
   return (

@@ -11,6 +11,8 @@ import { sendInvite } from './auth.js';
 import { verifyAuditChain } from '../audit.js';
 import { buildAssistantContext, answerFromContext } from '../ai/assistant.js';
 import { disconnectUser } from '../sessions.js';
+import { pushReadiness } from '../push.js';
+import { config } from '../config.js';
 
 const router = Router();
 router.use(authenticate);
@@ -181,6 +183,53 @@ router.get('/notifications', async (req, res) => {
   const aud = u.role === 'RESPONDER' ? (u.teamId ? ['team:' + u.teamId] : []) : ['ADMIN', 'DISPATCHER'].includes(u.role) ? ['ops'] : [];
   if (!aud.length) return res.json([]);
   res.json(await q(`select id,at,title,body,level,incident_id from notifications where audience = $1 order by at desc limit 50`, [aud[0]]));
+});
+
+// ---------- web + Android push ----------
+const pushRoles = ['ADMIN', 'DISPATCHER', 'RESPONDER'];
+router.get('/notifications/push-config', requireRole(...pushRoles), async (_req, res) => {
+  res.json({ webPushPublicKey: config.vapidPublicKey || null, ...pushReadiness() });
+});
+
+router.get('/notifications/push-status', requireRole(...pushRoles), async (req, res) => {
+  const registrations = await q('select distinct provider from push_subscriptions where user_id=$1', [req.user.id]);
+  res.json({ providers: registrations.map(row => row.provider), ...pushReadiness() });
+});
+
+router.post('/notifications/push-subscriptions', requireRole(...pushRoles), async (req, res) => {
+  const body = parse(z.object({
+    provider: z.enum(['web', 'fcm']),
+    token: z.string().min(16).max(4096).optional(),
+    subscription: z.object({
+      endpoint: z.string().url(),
+      expirationTime: z.number().nullable().optional(),
+      keys: z.object({ p256dh: z.string().min(8).max(512), auth: z.string().min(8).max(256) })
+    }).optional()
+  }), req.body);
+  let endpoint, subscriptionJson = null;
+  if (body.provider === 'web') {
+    if (!pushReadiness().web) throw new HttpError(503, 'Web push is not configured on this server');
+    if (!body.subscription || new URL(body.subscription.endpoint).protocol !== 'https:') throw new HttpError(400, 'A valid secure browser push subscription is required');
+    endpoint = body.subscription.endpoint;
+    subscriptionJson = JSON.stringify(body.subscription);
+  } else {
+    if (!pushReadiness().firebase) throw new HttpError(503, 'Android push is not configured on this server');
+    if (!body.token) throw new HttpError(400, 'A device registration token is required');
+    endpoint = body.token;
+  }
+  await q(`insert into push_subscriptions(id,user_id,provider,endpoint,subscription_json)
+    values($1,$2,$3,$4,$5) on conflict(endpoint) do update set user_id=excluded.user_id,
+    provider=excluded.provider,subscription_json=excluded.subscription_json,updated_at=now()`,
+  [uid(), req.user.id, body.provider, endpoint, subscriptionJson]);
+  await audit(req.user, 'Enabled push notifications', { detail: body.provider, ip: req.ip });
+  res.status(201).json({ ok: true });
+});
+
+router.delete('/notifications/push-subscriptions', requireRole(...pushRoles), async (req, res) => {
+  const { provider } = parse(z.object({ provider: z.enum(['web', 'fcm']) }), req.body);
+  const removed = await q('delete from push_subscriptions where user_id=$1 and provider=$2 returning id', [req.user.id, provider]);
+  await audit(req.user, 'Disabled push notifications', { detail: provider, ip: req.ip });
+  res.json({ ok: true, removed: removed.length });
 });
 
 // ---------- analytics ----------

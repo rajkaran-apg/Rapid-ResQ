@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  MapPin, Camera, Search, LogIn, Sun, Moon,
+  MapPin, Camera, Video, Search, LogIn, Sun, Moon,
   ArrowLeft, ArrowRight, ShieldCheck, CheckCircle2,
   AlertTriangle, ClipboardList, ChevronRight, Siren, WifiOff
 } from 'lucide-react';
@@ -31,7 +31,8 @@ export default function Report() {
     reporterName: '',
     reporterPhone: '',
     reporterEmail: '',
-    image: ''
+    image: '',
+    video: ''
   });
 
   const [busy, setBusy] = useState(false);
@@ -145,6 +146,24 @@ export default function Report() {
     reader.readAsDataURL(file);
   };
 
+  const videoClip = e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      toast('Video must be under 6 MB. Choose a short clip.', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (!['video/mp4', 'video/webm', 'video/quicktime'].includes(file.type)) {
+      toast('Please choose an MP4, WebM, or MOV video.', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setF(x => ({ ...x, video: reader.result }));
+    reader.readAsDataURL(file);
+  };
+
   const nextStep = () => {
     setErr('');
 
@@ -178,6 +197,7 @@ export default function Report() {
 
       if (!body.reporterEmail) delete body.reporterEmail;
       if (!body.image) delete body.image;
+      if (!body.video) delete body.video;
 
       if (body.lat == null) {
         delete body.lat;
@@ -284,7 +304,8 @@ export default function Report() {
                 reporterName: '',
                 reporterPhone: '',
                 reporterEmail: '',
-                image: ''
+                image: '',
+                video: ''
               });
             }}
           >
@@ -402,7 +423,7 @@ export default function Report() {
                 Step {step} of 5
               </div>
               <div className="mt-1 text-xs" style={secondaryStyle}>
-                {['Incident type', 'Location', 'What happened', 'Photo (optional)', 'Contact information'][step - 1]}
+                {['Incident type', 'Location', 'What happened', 'Photo or video (optional)', 'Contact information'][step - 1]}
               </div>
             </div>
 
@@ -438,8 +459,8 @@ export default function Report() {
           {step <= 4 && (
             <>
               <div className="mb-5">
-                <h2 className="text-xl font-extrabold">{['Choose the incident type', 'Where is it happening?', 'What happened?', 'Add a photo'][step - 1]}</h2>
-                <p className="mt-1 text-sm" style={secondaryStyle}>{['Choose the option that best fits.', 'Share the location so responders can find you.', 'A few details help us send the right response.', 'A photo can help responders prepare. This step is optional.'][step - 1]}</p>
+                <h2 className="text-xl font-extrabold">{['Choose the incident type', 'Where is it happening?', 'What happened?', 'Add a photo or video'][step - 1]}</h2>
+                <p className="mt-1 text-sm" style={secondaryStyle}>{['Choose the option that best fits.', 'Share the location so responders can find you.', 'A few details help us send the right response.', 'A photo or short video can help responders prepare. This step is optional.'][step - 1]}</p>
               </div>
 
               <div className={step === 1 ? '' : 'hidden'}>
@@ -545,6 +566,15 @@ export default function Report() {
                   />
                 </div>
               )}
+
+              <label className="lbl mt-5">Short incident video (optional)</label>
+              <label className="rr-media-upload">
+                <Video size={19} />
+                {f.video ? 'Video added — choose another' : 'Record or choose a video'}
+                <input type="file" accept="video/mp4,video/webm,video/quicktime" capture="environment" className="hidden" onChange={videoClip} />
+              </label>
+              <p className="mt-2 text-xs" style={secondaryStyle}>Keep clips under 6 MB for a faster upload.</p>
+              {f.video && <video className="rr-report-video-preview mt-3" controls playsInline preload="metadata" src={f.video}>Video preview is not supported on this device.</video>}
               </div>
 
               <div className="mt-5">

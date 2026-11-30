@@ -3,6 +3,7 @@ import { uid, HttpError } from '../http.js';
 import { emit } from '../realtime.js';
 import { fireMail } from '../mailer.js';
 import { config } from '../config.js';
+import { sendPushNotification } from '../push.js';
 
 export const FLOW = ['REPORTED', 'VERIFIED', 'ASSIGNED', 'ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'RESOLVED'];
 export const LABEL = {
@@ -73,6 +74,7 @@ export async function notify(audience, title, body, level = 'info', incidentId =
   await q('insert into notifications(id,audience,title,body,level,incident_id) values($1,$2,$3,$4,$5,$6)', [n.id, audience, title, body, level, incidentId]);
   if (audience === 'ops') { emit('role:ADMIN', 'notification', n); emit('role:DISPATCHER', 'notification', n); }
   else emit(audience, 'notification', n);
+  void sendPushNotification(audience, n).catch(error => console.warn('Push delivery unavailable:', error.message));
 }
 
 /** Atomic status change (fails with 409 if someone else moved the incident first). */

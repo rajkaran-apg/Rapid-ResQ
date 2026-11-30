@@ -16,7 +16,7 @@ export default function IncidentDetail() {
 
   if (loading && !data) return <Spinner />;
   if (error && !data) return <div><Link to="/app" className="text-sm text-slate-400">← Back</Link><div className="mt-3"><ErrorBox message={error} /></div></div>;
-  const { incident: i, events, image, team } = data;
+  const { incident: i, events, image, video, team } = data;
   const role = user.role;
   const act = async (path, body, msg, method = 'POST') => {
     setBusy(true);
@@ -50,6 +50,7 @@ export default function IncidentDetail() {
         {i.lat != null && <div className="mt-3"><SinglePin lat={i.lat} lng={i.lng} />
           <a className="mt-2 inline-block text-sm text-blue-300" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${i.lat},${i.lng}`}>Open navigation in Google Maps →</a></div>}
         {image && <img src={image} alt="Incident" className="mt-3 max-h-72 w-full rounded-xl object-cover" />}
+        {video && <video src={video} className="rr-incident-video mt-3" controls playsInline preload="metadata">Video playback is not supported on this device.</video>}
         {i.reporterPhone && <div className="mt-3 rounded-xl bg-white/5 p-3 text-sm"><b>Reporter:</b> {i.reporterName}<br /><a className="text-blue-300" href={`tel:${i.reporterPhone}`}>📞 {i.reporterPhone}</a>{i.reporterEmail && <> · {i.reporterEmail}</>}</div>}
         {i.rating && <div className="mt-3 text-sm text-yellow-300">Citizen review: {'★'.repeat(i.rating)}{i.review && <span className="text-slate-300"> — {i.review}</span>}</div>}
       </div>

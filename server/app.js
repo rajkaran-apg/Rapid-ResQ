@@ -22,7 +22,7 @@ export function createApp() {
     } }
   }));
   app.use(cors({ origin: corsOrigin() }));
-  app.use(express.json({ limit: '3mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'RapidResQ', env: config.env }));
   app.use('/api/auth', authRoutes);
@@ -38,7 +38,7 @@ export function createApp() {
   }
 
   app.use((err, _req, res, _next) => {
-    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Image too large (max ~1.5 MB)' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Attachment too large. Use an image under 1.5 MB or a video under 6 MB.' });
     if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message, ...err.extra });
     console.error(err);
     res.status(500).json({ error: 'Server error' });

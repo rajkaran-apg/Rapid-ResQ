@@ -377,6 +377,13 @@ button, input, textarea, select { font: inherit; }
 .rr-incident-choice:hover { transform: translateY(-1px); }
 .rr-report-submit-bar { position: sticky; z-index: 5; bottom: max(8px, env(safe-area-inset-bottom)); padding: 10px; border: 1px solid var(--border-color); border-radius: 17px; background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: 0 8px 26px var(--shadow-color); backdrop-filter: blur(14px); }
 .rr-report-submit-bar .btn { min-height: 48px; }
+.rr-media-upload { display: flex; min-height: 52px; align-items: center; justify-content: center; gap: 9px; padding: 12px; border: 1px dashed var(--border-color); border-radius: 13px; color: var(--text-primary); background: var(--surface-soft); font-size: 13px; font-weight: 700; cursor: pointer; }
+.rr-media-upload:hover { border-color: var(--accent); }
+.rr-report-video-preview,.rr-incident-video { display: block; width: 100%; max-height: 360px; border: 1px solid var(--border-color); border-radius: 14px; background: #000; }
+.rr-push-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.rr-push-card strong { font-size: 14px; }
+.rr-push-note { display: block; margin-top: 5px; color: var(--text-muted); font-size: 11px; }
+.rr-push-card .btn { flex: 0 0 auto; }
 .rr-track-card { padding: clamp(18px, 4vw, 25px); border-radius: 20px; animation: none; }
 .rr-report-page footer { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
 @media (max-width: 640px) {
@@ -397,6 +404,8 @@ button, input, textarea, select { font: inherit; }
   .rr-incident-choice { min-height: 82px; }
   .rr-report-submit-bar { margin-inline: -6px; }
   .rr-track-card form { align-items: stretch; }
+  .rr-push-card { align-items: stretch; flex-direction: column; gap: 12px; }
+  .rr-push-card .btn { width: 100%; }
 }
 
 /* App shell: responsive layouts for full desktop operations and mobile-first field use. */

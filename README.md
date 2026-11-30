@@ -7,7 +7,7 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 
 | Slide requirement | Implementation |
 |---|---|
-| Citizen report + tracking | Public form (GPS / map pin / photo), unguessable ID `RR-XXXXXXXX`, live tracking page, review after resolve; retry-safe request IDs prevent duplicate reports |
+| Citizen report + tracking | Public form (GPS / map pin / photo / short video), unguessable ID `RR-XXXXXXXX`, live tracking page, review after resolve; retry-safe request IDs prevent duplicate reports |
 | One-tap SOS | Shares current or last known GPS location, appears first in dispatch, and lets the sender add details using a private edit token |
 | Offline recovery | Reports and responder status changes queue on the device only after network failures; they sync in order when connectivity returns, with a local reference until a real tracking ID exists |
 | Smart dispatch | Recommends available teams by incident type and configured base distance; optional auto-dispatch runs only after human verification |
@@ -26,7 +26,7 @@ backend-enforced roles, audit trail, live WebSocket updates, GPS + map, aur Andr
 | Operations assistant | Authenticated local briefing with role-scoped incident and team context; no incident data is sent to an AI provider |
 | Audit integrity | SHA-256 hash chain for new audit rows; admins can verify the chain from the Audit trail |
 | Cloud deployment | Postgres (Neon/Supabase), Render single service (API + WebSocket + web), env-based secrets, HTTPS |
-| Mobile app | Capacitor Android app from the same code; native tokens use Android secure storage and network changes trigger offline sync |
+| Mobile app | Capacitor Android app from the same code; native tokens use Android secure storage, push notifications are optional, and network changes trigger offline sync |
 
 Security: bcrypt passwords, JWT (8h), account lock after 5 failed logins, rate limiting, Zod validation, Helmet headers, CORS allow-list.
 
@@ -42,6 +42,7 @@ Pehla admin automatically ban jata hai (.env ke ADMIN_EMAIL/PASSWORD se), login 
 2. **Email** — Gmail: 2-Step Verification ON → Google Account → App passwords → 16-char password.
    `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=you@gmail.com`, `SMTP_PASS=<app password>`, `SMTP_FROM=RapidResQ <you@gmail.com>`
 3. **Optional Gemini triage** — Set `GEMINI_API_KEY` and `GEMINI_MODEL` to enable the background second opinion. Both are unset by default, so no incident data is sent to Google and no Gemini API usage occurs. Requests include only incident type, description, and address text; reporter name, phone, email, GPS coordinates, and photos are excluded. Gemini usage may incur provider charges; set a quota before enabling it.
+4. **Optional push alerts** — For browser notifications, generate VAPID keys with `npx web-push generate-vapid-keys --json` and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` on Render. For Android, create a Firebase project for package `in.rapidresq.app`, place its `google-services.json` in `android/app/` locally, and set the Firebase service-account JSON in Render as `FIREBASE_SERVICE_ACCOUNT_JSON`. Keep the service-account JSON private; do not commit it. Push is opt-in per staff device. Without these settings, in-app and email alerts continue to work.
 
 ## 3. Deploy (Render)
 1. Code GitHub pe push karo (`.env` commit mat karo).
@@ -51,7 +52,7 @@ Pehla admin automatically ban jata hai (.env ke ADMIN_EMAIL/PASSWORD se), login 
 4. Open `https://<your-app>.onrender.com` — web app live. Free plan idle pe sleep hota hai: demo se 1 min pehle URL khol lo.
 
 ## 4. Android app (APK)
-Prerequisite: Android Studio + Node 18+.
+Prerequisite: Android Studio + Node 20.19–22.
     echo "VITE_API_URL=https://<your-app>.onrender.com" > .env.production
     npm run cap:add        # pehli baar
     npm run cap:sync
@@ -86,8 +87,8 @@ Build → Build APK(s) → phone me install. (Bina Android Studio ke: Chrome me 
 - AI model chhote hand-written dataset (70 samples) pe train hai: 5-fold CV me type ≈ 76%, priority ≈ 44%. Isliye sirf *suggestion* hai, final decision human ka. Real labelled reports add karke `npm run eval:ai` dobara chalao.
 - The operations assistant uses fixed local summaries. A generative AI integration is not enabled in this release.
 - Optional Gemini triage sends report type, description and address text to Google when both Gemini settings are configured; keep it disabled if that transfer or provider usage is not wanted.
-- Photos DB me stored hain (max ~1.5 MB) — production me S3/Cloudinary better.
+- Photos (max 1.5 MB) and short video clips (max 6 MB) are stored in Postgres and shown only to authorized staff; for high-volume production, move media to object storage.
 - Offline queue IndexedDB me isi device par rehti hai jab tak request send ya permanently rejected na ho; queued items ko uninstall/app-data clear karne se pehle internet par sync kar lo.
 - Team distance recommendations and optional auto-dispatch depend on correct team base coordinates. A responder can opt in to share GPS while an incident is en route; citizens see the fresh location on the tracking page and staff see it on the live map. Sharing stops when the responder arrives or ends the incident.
-- Push notifications remain a future enhancement; current alerts use in-app live updates and email.
+- Push alerts use Web Push in supported browsers and Firebase Cloud Messaging in the Android app; staff must opt in on each device and configure VAPID/Firebase credentials. In-app live updates and email remain available as fallback.
 - Render free plan sleep karta hai; Gmail SMTP daily limit hai.

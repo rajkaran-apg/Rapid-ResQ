@@ -61,6 +61,7 @@ const SCHEMA = [
   `alter table incidents add column if not exists ai_recommended_unit text`,
   `alter table incidents add column if not exists ai_source text`,
   `create table if not exists incident_images (incident_id text primary key, data text not null)`,
+  `create table if not exists incident_media (incident_id text primary key, mime_type text not null, data text not null, size_bytes integer not null, created_at timestamptz not null default now())`,
   `create table if not exists incident_events (
     id text primary key, incident_id text not null, at timestamptz not null default now(),
     status text, label text not null, actor_name text, actor_role text, note text)`,
@@ -73,6 +74,10 @@ const SCHEMA = [
   `create table if not exists notifications (
     id text primary key, at timestamptz not null default now(), audience text not null,
     title text not null, body text not null, level text not null default 'info', incident_id text)`,
+  `create table if not exists push_subscriptions (
+    id text primary key, user_id text not null, provider text not null, endpoint text not null unique,
+    subscription_json text, updated_at timestamptz not null default now())`,
+  `create index if not exists idx_push_subscriptions_user on push_subscriptions(user_id,provider)`,
   `create table if not exists system_settings (key text primary key, value text not null)`,
   `create table if not exists incident_dispatch_attempts (
     incident_id text not null, team_id text not null, attempted_at timestamptz not null default now(), primary key (incident_id, team_id))`,

@@ -33,9 +33,13 @@ const reportSchema = z.object({
   reporterPhone: z.string().trim().regex(/^[+\d][\d\s-]{6,17}$/, 'Enter a valid phone number').optional().or(z.literal('')),
   reporterEmail: z.string().trim().email().max(120).optional().or(z.literal('')),
   image: z.string().startsWith('data:image/').max(2_200_000).optional(),
+  video: z.string().regex(/^data:video\/(mp4|webm|quicktime);base64,/).max(8_500_000).optional(),
   isSos: z.boolean().optional(),
   clientRequestId: z.string().uuid().optional()
 }).superRefine((b, ctx) => {
+  if (b.video && Buffer.from(b.video.slice(b.video.indexOf(',') + 1), 'base64').length > 6 * 1024 * 1024) {
+    ctx.addIssue({ code: 'custom', path: ['video'], message: 'Video must be under 6 MB' });
+  }
   if (b.isSos) {
     if (b.lat == null || b.lng == null) ctx.addIssue({ code: 'custom', path: ['lat'], message: 'Location is needed for an SOS. Please enable GPS or report normally.' });
   } else {
@@ -103,6 +107,11 @@ router.post('/incidents', reportLimiter, async (req, res) => {
   if (!inserted.length) throw new HttpError(409, 'Could not save this report. Please retry.');
   if (sos && requestId) await q('update incidents set sos_edit_token_hash=$2 where id=$1', [id, tokenHash(editToken)]);
   if (b.image) await q('insert into incident_images(incident_id,data) values($1,$2)', [id, b.image]);
+  if (b.video) {
+    const mimeType = b.video.slice(5, b.video.indexOf(';'));
+    const sizeBytes = Buffer.from(b.video.slice(b.video.indexOf(',') + 1), 'base64').length;
+    await q('insert into incident_media(incident_id,mime_type,data,size_bytes) values($1,$2,$3,$4)', [id, mimeType, b.video, sizeBytes]);
+  }
   await addEvent(id, 'REPORTED', LABEL.REPORTED, { name: reporterName, role: 'CITIZEN' });
   await audit(null, sos ? 'SOS incident reported' : 'Incident reported', { incidentId: id, detail: `AI suggestion: ${ai.type} / ${sos ? 'Critical' : ai.severity} (${Math.round(ai.confidence * 100)}%)`, ip: req.ip });
   await notify('ops', sos ? 'EMERGENCY SOS' : 'New incident reported', `${b.type} — ${address}`, sos ? 'critical' : 'warn', id);
@@ -189,8 +198,9 @@ async function visible(req, id) {
 router.get('/incidents/:id', async (req, res) => {
   const inc = await visible(req, req.params.id);
   const [img] = req.user.role === 'VIEWER' ? [] : await q('select data from incident_images where incident_id=$1', [inc.id]);
+  const [media] = req.user.role === 'VIEWER' ? [] : await q('select mime_type,data,size_bytes from incident_media where incident_id=$1', [inc.id]);
   const [team] = inc.teamId ? await q('select id,name,base,status from teams where id=$1', [inc.teamId]) : [];
-  res.json({ incident: staffView(inc, req.user.role), events: await getEvents(inc.id), image: img?.data || null, team: team || null });
+  res.json({ incident: staffView(inc, req.user.role), events: await getEvents(inc.id), image: img?.data || null, video: media?.data || null, videoMimeType: media?.mimeType || null, videoSizeBytes: media?.sizeBytes || null, team: team || null });
 });
 
 router.post('/incidents/:id/verify', requireRole('ADMIN', 'DISPATCHER'), async (req, res) => {
