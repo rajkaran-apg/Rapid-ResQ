@@ -3,8 +3,8 @@ self.addEventListener('push', event => {
   try { message = event.data?.json() || {}; } catch { message = { body: event.data?.text() || '' }; }
   event.waitUntil(self.registration.showNotification(message.title || 'RapidResQ update', {
     body: message.body || 'A new operations update is ready.',
-    icon: '/rapidresq-logo.png',
-    badge: '/icon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: message.notificationId || 'rapidresq-update',
     data: { path: message.path || '/app/alerts' }
   }));

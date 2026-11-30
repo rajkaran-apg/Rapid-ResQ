@@ -52,7 +52,7 @@ Pehla admin automatically ban jata hai (.env ke ADMIN_EMAIL/PASSWORD se), login 
 4. Open `https://<your-app>.onrender.com` — web app live. Free plan idle pe sleep hota hai: demo se 1 min pehle URL khol lo.
 
 ## 4. Android app (APK)
-Prerequisite: Android Studio + Node 20.19–22.
+Prerequisite: Android Studio + Node 20.19–22. `npm run cap:sync` also copies the RapidResQ launcher icon resources into the generated Android project.
     echo "VITE_API_URL=https://<your-app>.onrender.com" > .env.production
     npm run cap:add        # pehli baar
     npm run cap:sync

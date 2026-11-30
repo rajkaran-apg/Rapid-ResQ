@@ -12,7 +12,7 @@
     "test": "node -e \"process.env.NODE_ENV='test'; const {spawnSync}=require('node:child_process'); const result=spawnSync(process.execPath,['--test','server/tests/api.test.js'],{stdio:'inherit',env:process.env}); process.exit(result.status ?? 1)\"",
     "eval:ai": "node server/scripts/eval-ai.js",
     "cap:add": "cap add android",
-    "cap:sync": "vite build && cap sync android",
+    "cap:sync": "vite build && cap sync android && node scripts/sync-android-branding.mjs",
     "cap:open": "cap open android"
   },
   "dependencies": {
